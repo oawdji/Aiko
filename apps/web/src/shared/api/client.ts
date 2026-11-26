@@ -34,6 +34,13 @@ export async function requestJson<T>(
   const compositeSignal = options.signal
     ? AbortSignal.any([options.signal, timeoutController.signal])
     : timeoutController.signal;
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const requestBody: BodyInit | undefined =
+    options.body === undefined
+      ? undefined
+      : isFormData
+        ? (options.body as FormData)
+        : JSON.stringify(options.body);
 
   let response: Response;
   try {
@@ -42,13 +49,11 @@ export async function requestJson<T>(
       signal: compositeSignal,
       headers: {
         Accept: 'application/json',
-        ...(options.body !== undefined
+        ...(options.body !== undefined && !isFormData
           ? { 'Content-Type': 'application/json' }
           : {}),
       },
-      ...(options.body !== undefined
-        ? { body: JSON.stringify(options.body) }
-        : {}),
+      ...(options.body !== undefined ? { body: requestBody } : {}),
     });
   } catch (error) {
     if (options.signal?.aborted) {

@@ -1,0 +1,508 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import type { BookDTO, ReadingNoteDTO, ReadingViewDTO } from '@aiko/shared';
+import {
+  addReadingNote,
+  deleteBook,
+  fetchActiveReading,
+  fetchBooks,
+  finishReading,
+  nextReading,
+  previousReading,
+  reactReading,
+  resetReading,
+  startReading,
+  uploadBook,
+} from '../api/bookshelf-api';
+
+const STATUS_LABELS: Record<BookDTO['status'], string> = {
+  processing: '正在解析',
+  ready: '可以共读',
+  failed: '解析失败',
+};
+
+type Props = {
+  open: boolean;
+  agentId: string;
+  onClose: () => void;
+};
+
+type NoteDraft = { quote: string; note: string };
+
+export function BookshelfPanel({ open, agentId, onClose }: Props) {
+  const [books, setBooks] = useState<BookDTO[]>([]);
+  const [view, setView] = useState<ReadingViewDTO | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [turning, setTurning] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null);
+  const [resetArmed, setResetArmed] = useState(false);
+  const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
+  const articleRef = useRef<HTMLElement>(null);
+  const reactionRef = useRef<HTMLDivElement>(null);
+  const requestIdRef = useRef(0);
+
+  const refreshBooks = useCallback(async () => {
+    const response = await fetchBooks(agentId);
+    setBooks(response.books);
+  }, [agentId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const requestId = ++requestIdRef.current;
+    setLoading(true);
+    setError(null);
+    void Promise.all([fetchBooks(agentId, { signal: controller.signal }), fetchActiveReading(agentId, { signal: controller.signal })])
+      .then(([bookResponse, activeView]) => {
+        if (controller.signal.aborted || requestId !== requestIdRef.current) return;
+        setBooks(bookResponse.books);
+        setView(activeView);
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted || requestId !== requestIdRef.current) return;
+        setError(reason instanceof Error ? reason.message : '书架加载失败');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && requestId === requestIdRef.current) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [open, agentId]);
+
+  useEffect(() => {
+    setSelectedQuote(null);
+    setNoteDraft(null);
+  }, [view?.chunk?.index, view?.session.id]);
+
+  useEffect(() => {
+    if (!turning && view?.reaction) {
+      reactionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [turning, view?.reaction?.id]);
+
+  const runViewAction = useCallback(async (action: () => Promise<ReadingViewDTO>) => {
+    setTurning(true);
+    setError(null);
+    try {
+      setView(await action());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作失败');
+    } finally {
+      setTurning(false);
+    }
+  }, []);
+
+  const handleUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await uploadBook(agentId, file, { timeoutMs: 30_000 });
+      await refreshBooks();
+      setNotice('上传成功，正在解析。解析完成后就可以开始共读。');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '上传失败');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleStart = async (bookId: string) => {
+    setTurning(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await startReading(agentId, bookId);
+      setView(response.view);
+      await refreshBooks();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '无法开始共读');
+    } finally {
+      setTurning(false);
+    }
+  };
+
+  const handleDeleteBook = async (book: BookDTO) => {
+    if (deleteArmedId !== book.id) {
+      setDeleteArmedId(book.id);
+      return;
+    }
+    setDeleteArmedId(null);
+    setError(null);
+    try {
+      await deleteBook(book.id, agentId);
+      if (view?.book.id === book.id) setView(null);
+      await refreshBooks();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '删除失败');
+    }
+  };
+
+  const captureSelection = () => {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed) return;
+    const anchor = selection.anchorNode;
+    const focus = selection.focusNode;
+    if (!anchor || !focus || !articleRef.current?.contains(anchor) || !articleRef.current.contains(focus)) return;
+    const quote = selection.toString().trim();
+    if (!quote) return;
+    setSelectedQuote(quote.slice(0, 500));
+    setNoteDraft({ quote: quote.slice(0, 500), note: '' });
+  };
+
+  const saveNote = async () => {
+    if (!view?.chunk || !noteDraft?.quote.trim()) return;
+    setSavingNote(true);
+    setError(null);
+    try {
+      const note = await addReadingNote(
+        view.session.id,
+        agentId,
+        { chunkIndex: view.chunk.index, quote: noteDraft.quote, note: noteDraft.note },
+      );
+      setView({ ...view, notes: [note, ...view.notes] });
+      setNoteDraft(null);
+      setSelectedQuote(null);
+      window.getSelection()?.removeAllRanges();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '划线保存失败');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (!view) return;
+    if (!resetArmed) {
+      setResetArmed(true);
+      return;
+    }
+    setResetArmed(false);
+    setTurning(true);
+    try {
+      const response = await resetReading(view.session.id, agentId);
+      setView(response.view);
+      await refreshBooks();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '重读失败');
+    } finally {
+      setTurning(false);
+    }
+  };
+
+  if (!open) return null;
+
+  const current = view?.progress.current ?? 0;
+  const total = view?.progress.total ?? 0;
+  const atEnd = !!view && current >= total && total > 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-2 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="一起阅读"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="flex h-[96dvh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl">
+        <header className="flex items-center gap-3 border-b border-neutral-800 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold text-neutral-100">一起阅读</h2>
+            <p className="mt-0.5 truncate text-xs text-neutral-500">
+              她只依据你们已经读到的内容反应，不会提前剧透。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md px-2 py-1 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+          >
+            关闭
+          </button>
+        </header>
+
+        {error && (
+          <p role="alert" className="border-b border-red-900 bg-red-950/60 px-4 py-2 text-xs text-red-300">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p className="border-b border-emerald-900 bg-emerald-950/40 px-4 py-2 text-xs text-emerald-300">
+            {notice}
+          </p>
+        )}
+
+        {loading && books.length === 0 && !view ? (
+          <div className="flex flex-1 items-center justify-center text-sm text-neutral-500">正在打开书架…</div>
+        ) : view ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex items-center gap-3 border-b border-neutral-800 px-4 py-2">
+              <button
+                type="button"
+                onClick={() => setView(null)}
+                className="shrink-0 rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
+              >
+                返回书架
+              </button>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-neutral-200">{view.book.title}</p>
+                <p className="text-[11px] text-neutral-500">
+                  {view.chunk?.chapter ?? '未分章节'} · 第 {current} / {total} 段
+                </p>
+              </div>
+              <span className="text-xs tabular-nums text-neutral-400">{view.progress.percent}%</span>
+            </div>
+            <div className="h-1 bg-neutral-800">
+              <div className="h-full bg-sky-500 transition-all" style={{ width: `${view.progress.percent}%` }} />
+            </div>
+
+            <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_20rem] lg:overflow-hidden">
+              <div className="flex min-h-0 flex-col border-neutral-800 lg:border-r">
+                <article
+                  ref={articleRef}
+                  onMouseUp={captureSelection}
+                  onKeyUp={captureSelection}
+                  className="min-h-0 flex-1 overflow-y-auto px-5 py-6 text-[15px] leading-8 text-neutral-200 sm:px-8"
+                >
+                  {view.chunk ? (
+                    <>
+                      {view.chunk.chapter && (
+                        <h3 className="mb-5 text-lg font-semibold text-neutral-100">{view.chunk.chapter}</h3>
+                      )}
+                      <p className="whitespace-pre-wrap font-serif tracking-wide">{view.chunk.content}</p>
+                    </>
+                  ) : (
+                    <p className="text-sm text-neutral-500">这本书还没有可读片段。</p>
+                  )}
+                </article>
+
+                {(selectedQuote || noteDraft) && (
+                  <div className="border-t border-neutral-800 bg-neutral-950/80 px-4 py-3">
+                    {noteDraft ? (
+                      <div className="space-y-2">
+                        <p className="line-clamp-2 border-l-2 border-sky-500 pl-2 text-xs text-neutral-400">{noteDraft.quote}</p>
+                        <textarea
+                          value={noteDraft.note}
+                          onChange={(event) => setNoteDraft({ ...noteDraft, note: event.target.value })}
+                          placeholder="写下你的想法（可选）"
+                          maxLength={1000}
+                          rows={2}
+                          className="w-full resize-none rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-200 outline-none focus:border-sky-500"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNoteDraft(null);
+                              setSelectedQuote(null);
+                            }}
+                            className="rounded px-2 py-1 text-xs text-neutral-400 hover:bg-neutral-800"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void saveNote()}
+                            disabled={savingNote}
+                            className="rounded bg-sky-600 px-3 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                          >
+                            {savingNote ? '保存中…' : '保存划线'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 text-xs text-neutral-400">
+                        <span className="min-w-0 flex-1 truncate">已选择：{selectedQuote}</span>
+                        <button
+                          type="button"
+                          onClick={() => setNoteDraft({ quote: selectedQuote ?? '', note: '' })}
+                          className="rounded bg-sky-600 px-2 py-1 text-white hover:bg-sky-500"
+                        >
+                          划线
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedQuote(null)}
+                          className="rounded px-2 py-1 text-neutral-400 hover:bg-neutral-800"
+                        >
+                            清除
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <footer className="flex items-center gap-2 border-t border-neutral-800 px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => view && void runViewAction(() => previousReading(view.session.id, agentId))}
+                    disabled={turning || current <= 1}
+                    className="rounded border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+                  >
+                    上一段
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onClose()}
+                    className="rounded px-3 py-1.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+                  >
+                    去聊天讨论
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      view &&
+                      void runViewAction(() =>
+                        atEnd
+                          ? finishReading(view.session.id, agentId)
+                          : nextReading(view.session.id, agentId, { timeoutMs: 20_000 }),
+                      )
+                    }
+                    disabled={turning || !view.chunk}
+                    className="ml-auto rounded bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                  >
+                    {turning ? '她正在读…' : atEnd ? '标记读完' : '下一段'}
+                  </button>
+                </footer>
+              </div>
+
+              <aside className="space-y-4 overflow-y-auto bg-neutral-950/40 p-4">
+                {view.session.status === 'finished' && (
+                  <div className="rounded-lg border border-emerald-800 bg-emerald-950/40 p-3 text-xs text-emerald-300">
+                    <p className="font-medium">你们读完了这一段旅程。</p>
+                    <button
+                      type="button"
+                      onClick={() => void handleReset()}
+                      disabled={turning}
+                      className="mt-2 rounded border border-emerald-700 px-2 py-1 text-emerald-200 hover:bg-emerald-900 disabled:opacity-50"
+                    >
+                      {resetArmed ? '确认从头读？' : '重新读一遍'}
+                    </button>
+                  </div>
+                )}
+
+                <div ref={reactionRef} aria-live="polite" className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-neutral-300">她的即时反应</h3>
+                    {!view.reaction && !turning && (
+                      <button
+                        type="button"
+                        onClick={() => void runViewAction(() => reactReading(view.session.id, agentId, { timeoutMs: 20_000 }))}
+                        className="text-[11px] text-sky-400 hover:text-sky-300"
+                      >
+                        让她说说这段
+                      </button>
+                    )}
+                  </div>
+                  {turning ? (
+                    <p className="text-xs leading-6 text-neutral-500">Aiko 正在读这一段，想想该不该开口…</p>
+                  ) : view.reaction ? (
+                    <p className="whitespace-pre-wrap text-sm leading-6 text-neutral-200">{view.reaction.content}</p>
+                  ) : (
+                    <p className="text-xs leading-6 text-neutral-500">这段她先安静读完。遇到关键处，她会自然开口。</p>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-xs font-semibold text-neutral-400">你们的划线</h3>
+                  {view.notes.length === 0 ? (
+                    <p className="text-xs leading-6 text-neutral-600">选中正文里的句子，就能留下划线或自己的想法。</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {view.notes.map((note: ReadingNoteDTO) => (
+                        <li key={note.id} className="rounded border border-neutral-800 bg-neutral-900/70 p-2.5">
+                          <p className="border-l-2 border-neutral-600 pl-2 text-xs leading-5 text-neutral-300">{note.quote}</p>
+                          {note.note && <p className="mt-1.5 text-xs leading-5 text-neutral-500">{note.note}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded border border-neutral-800 p-3 text-[11px] leading-5 text-neutral-500">
+                  共读中，她也能在聊天里接着聊这本书。她只知道当前段和之前的已读内容；没读到的地方，她会坦白说不知道。
+                </div>
+              </aside>
+            </div>
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+            <div className="mb-5 flex flex-wrap items-center gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-neutral-200">书架</h3>
+                <p className="mt-1 text-xs text-neutral-500">放入 TXT 或 EPUB，然后从任意一段开始一起读。</p>
+              </div>
+              <label className="ml-auto cursor-pointer rounded bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500">
+                {uploading ? '上传中…' : '上传书籍'}
+                <input type="file" accept=".txt,.epub" onChange={handleUpload} disabled={uploading} className="hidden" />
+              </label>
+              <button
+                type="button"
+                onClick={() => void refreshBooks().catch((reason) => setError(reason instanceof Error ? reason.message : '刷新失败'))}
+                className="rounded border border-neutral-700 px-3 py-2 text-xs text-neutral-300 hover:bg-neutral-800"
+              >
+                刷新
+              </button>
+            </div>
+
+            {books.length === 0 ? (
+              <div className="flex min-h-64 flex-col items-center justify-center rounded-lg border border-dashed border-neutral-800 text-center">
+                <p className="text-sm text-neutral-400">书架还是空的</p>
+                <p className="mt-2 max-w-sm text-xs leading-6 text-neutral-600">
+                  先上传一本书。解析完成后，她会记得你们读到哪，并在关键处给出不剧透的即时反应。
+                </p>
+              </div>
+            ) : (
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {books.map((book) => (
+                  <li key={book.id} className="rounded-lg border border-neutral-800 bg-neutral-950/50 p-4">
+                    <div className="flex items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <h4 className="truncate text-sm font-medium text-neutral-200">{book.title}</h4>
+                        <p className="mt-1 text-xs text-neutral-500">
+                          {book.author ?? '未知作者'} · {book.format.toUpperCase()} · {book.totalChunks} 段
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded bg-neutral-800 px-2 py-0.5 text-[10px] text-neutral-400">
+                        {STATUS_LABELS[book.status]}
+                      </span>
+                    </div>
+                    <div className="mt-4 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleStart(book.id)}
+                        disabled={book.status !== 'ready' || turning}
+                        className="rounded bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-40"
+                      >
+                        {book.activeSessionId ? '继续共读' : '开始共读'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteBook(book)}
+                        className={`ml-auto rounded px-2 py-1 text-xs ${
+                          deleteArmedId === book.id
+                            ? 'bg-red-900 text-red-200'
+                            : 'text-neutral-500 hover:bg-neutral-800 hover:text-red-300'
+                        }`}
+                      >
+                        {deleteArmedId === book.id ? '确认删除？' : '删除'}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

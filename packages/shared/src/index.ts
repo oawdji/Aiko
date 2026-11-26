@@ -11,3 +11,4 @@ export * from './schemas/memory';
 export * from './schemas/persona';
 export * from './constants/persona';
 export * from './schemas/proactive';
+export * from './schemas/bookshelf';

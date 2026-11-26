@@ -26,6 +26,7 @@ import { fetchSettings } from '../shared/api/settings-api';
 import { MemoryViewer } from '../memories/components/MemoryViewer';
 import { DiaryPanel } from '../diary/components/DiaryPanel';
 import { PersonaPanel } from '../persona/components/PersonaPanel';
+import { BookshelfPanel } from '../bookshelf/components/BookshelfPanel';
 import { fetchMemories } from '../shared/api/memories-api';
 import { StatusTimeline } from '../status/components/StatusTimeline';
 import { StatusPanel } from '../status/components/StatusPanel';
@@ -269,6 +270,7 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [diaryOpen, setDiaryOpen] = useState(false);
   const [personaOpen, setPersonaOpen] = useState(false);
+  const [bookshelfOpen, setBookshelfOpen] = useState(false);
 
   // 待确认记忆数徽标：挂载时与查看器开关变化后刷新
   const [candidateMemoryCount, setCandidateMemoryCount] = useState(0);
@@ -370,6 +372,17 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
             className="shrink-0 rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-300 hover:bg-neutral-800 lg:hidden"
           >
             状态
+          </button>
+          <button
+            type="button"
+            aria-label="打开一起阅读"
+            onClick={() => {
+              setHistoryOpen(false);
+              setBookshelfOpen(true);
+            }}
+            className="shrink-0 rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-300 hover:bg-neutral-800"
+          >
+            共读
           </button>
           <button
             type="button"
@@ -494,6 +507,11 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
       <MemoryViewer open={memoriesOpen} onClose={() => setMemoriesOpen(false)} />
       <DiaryPanel open={diaryOpen} onClose={() => setDiaryOpen(false)} />
       <PersonaPanel open={personaOpen} onClose={() => setPersonaOpen(false)} />
+      <BookshelfPanel
+        open={bookshelfOpen}
+        agentId={bootstrap.agent.id}
+        onClose={() => setBookshelfOpen(false)}
+      />
     </main>
   );
 }

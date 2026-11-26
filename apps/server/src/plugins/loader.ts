@@ -21,7 +21,10 @@ import { getDisabledPluginIds, setPluginEnabled } from './persistence';
 import { loadDbConfig } from '../config/db';
 import { getDb } from '../db';
 import { Hono } from 'hono';
+import { generateText } from 'ai';
 import type { DbHandle } from '../db/client';
+import { resolveEffectiveLlmSettings } from '../settings/service';
+import { getChatModel } from '../llm/provider';
 
 type PluginApp = { route(path: string, sub: unknown): unknown };
 
@@ -52,6 +55,14 @@ export type PluginHostApi = {
   memory: {
     getSharedMemoryClient: typeof getSharedMemoryClient;
   };
+  llm: {
+    complete(input: {
+      system: string;
+      prompt: string;
+      maxOutputTokens?: number;
+      timeoutMs?: number;
+    }): Promise<string>;
+  };
   /** 宿主扩展：数据库句柄 / 数据目录 / 路由挂载 */
   db: DbHandle;
   dataDir: string;
@@ -81,6 +92,26 @@ function interpolateTemplate(template: string, nowIso: string): string {
     ? ''
     : date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
   return template.replaceAll('{{today}}', today);
+}
+
+async function completeWithConfiguredLlm(
+  handle: DbHandle,
+  input: { system: string; prompt: string; maxOutputTokens?: number; timeoutMs?: number },
+): Promise<string> {
+  const settings = resolveEffectiveLlmSettings(handle);
+  if (!settings.apiKey) throw new Error('LLM API key is not configured');
+  const result = await generateText({
+    model: getChatModel({
+      baseUrl: settings.baseUrl,
+      model: settings.model,
+      apiKey: settings.apiKey,
+    }),
+    system: input.system,
+    prompt: input.prompt,
+    maxOutputTokens: input.maxOutputTokens ?? 240,
+    abortSignal: AbortSignal.timeout(input.timeoutMs ?? 15_000),
+  });
+  return result.text;
 }
 
 async function loadOnePluginDir(
@@ -131,6 +162,7 @@ async function loadOnePluginDir(
     if (typeof mod.install !== 'function') {
       console.warn(`[plugins] ${manifest.id} entry has no install(api), skipped code entry`);
     } else {
+      const db = getDb();
       const api: PluginHostApi = {
         contextContributorRegistry,
         proactiveStrategyRegistry,
@@ -139,7 +171,8 @@ async function loadOnePluginDir(
         subscribe,
         persistence: { getDisabledPluginIds, setPluginEnabled },
         memory: { getSharedMemoryClient },
-        db: getDb(),
+        llm: { complete: (input) => completeWithConfiguredLlm(db, input) },
+        db,
         dataDir: loadDbConfig(process.env).dataDir,
         createRouter: () => new Hono(),
         mount: (path: string, sub: { route(path: string, handler: unknown): unknown }) => {
