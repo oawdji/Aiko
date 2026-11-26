@@ -14,6 +14,7 @@ import { scheduleFactExtraction } from '../../extraction/pipeline';
 
 vi.mock('../../extraction/pipeline', () => ({
   scheduleFactExtraction: vi.fn(() => Promise.resolve(0)),
+  createDefaultExtractComplete: vi.fn(() => async () => '摘要'),
 }));
 
 const migrationsFolder = path.resolve(import.meta.dirname, '../../../drizzle');

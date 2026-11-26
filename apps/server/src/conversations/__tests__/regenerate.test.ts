@@ -186,13 +186,39 @@ describe('runRegeneratePipeline', () => {
     const superseded = rows.find((r) => r.id === 'r_a1');
     expect(superseded?.status).toBe('failed');
     expect(superseded?.errorCode).toBe('SUPERSEDED');
-    expect(superseded?.content).toBe('（已重新生成）');
+    expect(superseded?.content).toBe('旧回复');
 
     const newReply = rows.at(-1);
     expect(newReply?.role).toBe('assistant');
     expect(newReply?.status).toBe('complete');
     expect(newReply?.content).toBe('新回复');
     expect(rows.filter((r) => r.role === 'user')).toHaveLength(1);
+  });
+
+  it('流式失败保留旧回复，并向 UI 发送错误块', async () => {
+    const convId = newConversation();
+    insertMessage({ conversationId: convId, id: 'rf_u1', role: 'user', createdAt: '2026-11-17T02:10:00.000Z', content: '再试一次' });
+    insertMessage({ conversationId: convId, id: 'rf_a1', role: 'assistant', createdAt: '2026-11-17T02:11:00.000Z', content: '必须保留的旧回复' });
+    const stream = createUIMessageStream({
+      execute: ({ writer }) => {
+        writer.write({ type: 'text-delta', id: 'fake', delta: '半段' });
+      },
+    });
+    const pipeline = await runRegeneratePipeline(
+      handle,
+      { conversationId: convId },
+      '2026-11-17T02:12:00.000Z',
+      () => ({ text: Promise.reject(new Error('midstream failure')), toUimessageStream: () => stream as never }),
+      null,
+    );
+
+    const sse = await readSse(createChatResponse(handle, pipeline, '2026-11-17T02:12:00.000Z'));
+    expect(sse).toContain('半段');
+    expect(sse).toContain('LLM request failed');
+    const oldReply = rowsOf(convId).find((row) => row.id === 'rf_a1');
+    expect(oldReply?.status).toBe('complete');
+    expect(oldReply?.content).toBe('必须保留的旧回复');
+    expect(rowsOf(convId).some((row) => row.status === 'failed' && row.errorCode === 'LLM_REQUEST_FAILED')).toBe(true);
   });
 
   it('失败占位重试：生成新的完整回复', async () => {

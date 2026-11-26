@@ -39,6 +39,21 @@ beforeAll(() => {
       "INSERT INTO memories (id, user_id, agent_id, type, content, source_message_id, confidence, status, memory_pad, arousal, half_life_hours, strength, created_at, updated_at) VALUES ('mem_dc_del', ?, ?, 'fact', '已删除的内容', 'msg_dc', 0.9, 'deleted', '{\"v\":0,\"a\":0,\"d\":0}', 0, 72, 1, ?, ?)",
     )
     .run(LOCAL_USER_ID, DEFAULT_AGENT_ID, NOW, NOW);
+  handle.sqlite
+    .prepare(
+      "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('llm_api_key', ?, ?)",
+    )
+    .run(JSON.stringify('sk-test-secret'), NOW);
+  handle.sqlite
+    .prepare(
+      "INSERT OR IGNORE INTO diary_entries (id, agent_id, date, type, content, source, created_at, updated_at) VALUES ('diary_dc', ?, '2026-11-13', 'daily', '今天的日记', 'auto', ?, ?)",
+    )
+    .run(DEFAULT_AGENT_ID, NOW, NOW);
+  handle.sqlite
+    .prepare(
+      "INSERT OR IGNORE INTO relationship_dimensions (agent_id, trust, familiarity, closeness, fun, dependency, tension, grudge, impression, reason, eval_message_count, daily_changes_json, updated_at) VALUES (?, 0.8, 0.7, 0.6, 0.5, 0.2, 0, 0, '信任我', 'deep_share', 10, '{}', ?)",
+    )
+    .run(DEFAULT_AGENT_ID, NOW);
 });
 
 describe('GET /api/export (F32/F18)', () => {
@@ -50,6 +65,9 @@ describe('GET /api/export (F32/F18)', () => {
       memories: Array<{ id: string; content: string }>;
       deletedMemoriesAudit: Array<{ id: string; content?: string }>;
       messages: unknown[];
+      diaryEntries: Array<{ content: string }>;
+      relationshipDimensions: Array<{ impression: string }>;
+      appSettings: Array<{ key: string }>;
     };
     expect(body.format).toBe('aiko-export-v1');
     expect(body.memories.map((m) => m.id)).toEqual(['mem_dc_keep']);
@@ -57,6 +75,10 @@ describe('GET /api/export (F32/F18)', () => {
     expect(body.deletedMemoriesAudit).toHaveLength(1);
     expect(body.deletedMemoriesAudit[0]!.content).toBeUndefined();
     expect(JSON.stringify(body)).not.toContain('已删除的内容');
+    expect(JSON.stringify(body)).not.toContain('sk-test-secret');
+    expect(body.appSettings.some((setting) => setting.key === 'llm_api_key')).toBe(false);
+    expect(body.diaryEntries[0]?.content).toBe('今天的日记');
+    expect(body.relationshipDimensions[0]?.impression).toBe('信任我');
   });
 });
 
@@ -81,9 +103,14 @@ describe('DELETE /api/data (F33)', () => {
     expect(n('memories')).toBe(0);
     expect(n('conversation_summaries')).toBe(0);
     expect(n('prompt_snapshots')).toBe(0);
+    expect(n('diary_entries')).toBe(0);
+    expect(n('relationship_dimensions')).toBe(0);
     expect(n('agents')).toBe(1);
     expect(n('persona_versions')).toBe(1);
     expect(n('app_settings')).toBeGreaterThan(0);
+    expect(
+      handle.sqlite.prepare("SELECT COUNT(*) AS n FROM app_settings WHERE key = 'llm_api_key'").get(),
+    ).toEqual({ n: 0 });
     const agent = handle.sqlite
       .prepare('SELECT current_valence, baseline_valence FROM agents WHERE id = ?')
       .get(DEFAULT_AGENT_ID) as { current_valence: number; baseline_valence: number };

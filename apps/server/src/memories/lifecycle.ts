@@ -20,6 +20,8 @@ export const RECONSOLIDATION_ETA = 0.05;
 export const AROUSAL_CAP = 0.95;
 export const SUMMARY_MESSAGE_THRESHOLD = 30;
 
+const summaryInFlight = new Map<string, Promise<'ready' | 'failed'>>();
+
 export function computeStrength(params: {
   createdAtIso: string;
   nowIso: string;
@@ -137,17 +139,21 @@ export function maybeTriggerSummary(
         ne(conversationSummaries.status, 'deleted'),
       ),
     )
-    .orderBy(sql`${conversationSummaries.createdAt} desc`)
+    .orderBy(sql`${conversationSummaries.createdAt} desc`, sql`${conversationSummaries.id} desc`)
     .get();
+
+  if (last && (last.status === 'pending' || last.status === 'failed')) {
+    return { triggered: true, summaryId: last.id, messageCount: 0 };
+  }
 
   const all = handle.db
     .select({ id: messages.id })
     .from(messages)
-    .where(eq(messages.conversationId, conversationId))
-    .orderBy(asc(messages.createdAt))
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.status, 'complete')))
+    .orderBy(asc(messages.createdAt), sql`rowid asc`)
     .all();
-  const startIdx = last ? all.findIndex((m) => m.id === last.endMessageId) + 1 : 0;
-  const newMessages = all.slice(startIdx);
+  const lastIndex = last ? all.findIndex((message) => message.id === last.endMessageId) : -1;
+  const newMessages = all.slice(lastIndex + 1);
   if (newMessages.length < threshold) {
     return { triggered: false, summaryId: null, messageCount: newMessages.length };
   }
@@ -178,7 +184,23 @@ export const SUMMARY_SYSTEM_PROMPT = [
 ].join('\n');
 
 /** 执行 pending/failed 摘要任务：LLM 生成失败时标 failed（可重试），成功标 ready。 */
-export async function runSummaryTask(
+export function runSummaryTask(
+  handle: DbHandle,
+  summaryId: string,
+  complete: CompleteFn,
+  nowIso: string,
+): Promise<'ready' | 'failed'> {
+  const running = summaryInFlight.get(summaryId);
+  if (running) return running;
+  const task = executeSummaryTask(handle, summaryId, complete, nowIso);
+  summaryInFlight.set(summaryId, task);
+  void task.finally(() => {
+    if (summaryInFlight.get(summaryId) === task) summaryInFlight.delete(summaryId);
+  });
+  return task;
+}
+
+async function executeSummaryTask(
   handle: DbHandle,
   summaryId: string,
   complete: CompleteFn,
@@ -193,36 +215,27 @@ export async function runSummaryTask(
     return row?.status === 'ready' ? 'ready' : 'failed';
   }
   try {
-    const startMsg = handle.db
-      .select({ createdAt: messages.createdAt })
+    const conversationMessages = handle.db
+      .select({ id: messages.id, role: messages.role, content: messages.content })
       .from(messages)
-      .where(eq(messages.id, row.startMessageId))
-      .get();
-    const endMsg = handle.db
-      .select({ createdAt: messages.createdAt })
-      .from(messages)
-      .where(eq(messages.id, row.endMessageId))
-      .get();
-    const inRange = handle.db
-      .select({ role: messages.role, content: messages.content })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.conversationId, row.conversationId),
-          sql`${messages.createdAt} >= ${startMsg?.createdAt ?? ''}`,
-          sql`${messages.createdAt} <= ${endMsg?.createdAt ?? ''}`,
-        ),
-      )
-      .orderBy(asc(messages.createdAt))
+      .where(and(eq(messages.conversationId, row.conversationId), eq(messages.status, 'complete')))
+      .orderBy(asc(messages.createdAt), sql`rowid asc`)
       .all();
-    const transcript = inRange.map((m) => `${m.role}: ${m.content}`).join('\n');
+    const startIndex = conversationMessages.findIndex((message) => message.id === row.startMessageId);
+    const endIndex = conversationMessages.findIndex((message) => message.id === row.endMessageId);
+    const inRange =
+      startIndex >= 0 && endIndex >= startIndex ? conversationMessages.slice(startIndex, endIndex + 1) : [];
+    const transcript = inRange.map((message) => `${message.role}: ${message.content}`).join('\n');
+    if (!transcript) throw new Error('summary range has no complete messages');
     const text = await complete({
       system: SUMMARY_SYSTEM_PROMPT,
-      prompt: transcript || '（空）',
+      prompt: transcript,
     });
+    const content = text.trim();
+    if (!content) throw new Error('summary completion is empty');
     handle.db
       .update(conversationSummaries)
-      .set({ content: text.trim(), status: 'ready', updatedAt: nowIso })
+      .set({ content, status: 'ready', updatedAt: nowIso })
       .where(eq(conversationSummaries.id, summaryId))
       .run();
     return 'ready';

@@ -125,7 +125,7 @@ class LocalMemoryRetriever:
                 return []
             embedder = self._ensure_embedder()
             query_vec = embedder.embed([query.strip()])
-            hits = self._store.search(query_vec[0], top_k=k * 3)  # 先多取,过滤后截断
+            hits = self._store.search(query_vec[0], top_k=k * 3, kind="memory")  # 先多取,过滤后截断
             if source:
                 hits = [h for h in hits if h.source == source]
             return [
@@ -187,15 +187,12 @@ class LocalMemoryRetriever:
             return []
 
     def delete_kind(self, kind: str) -> int:
-        """\u5220\u9664\u6307\u5b9a collection\u5168\u90e8\u5411\u91cf\u3002"""
-        try:
-            return self._store.delete_kind(kind)
-        except Exception:
-            logger.exception('delete_kind failed')
-            return 0
+        if not kind:
+            raise ValueError("kind is required")
+        return self._store.delete_kind(kind)
 
     def clear(self) -> int:
-        """清空全部向量数据（清空对话时调用；不涉及主库 memories 表）。"""
+        """清空对话向量；书籍等附加集合保持不变。"""
         return self._store.clear()
 
 

@@ -16,6 +16,8 @@ export interface MemoryClient {
   search(query: string, topK: number): Promise<string[]>;
   /** 清空全部对话向量(清空会话时调用)。失败不抛错。 */
   clearVectors(): Promise<void>;
+  /** 清空对话向量并把失败抛给调用方，用于“删除全部数据”这类必须确认完成的路径。 */
+  clearVectorsStrict?(): Promise<void>;
   /** 向指定 collection(kind) 入库普通文本块(书架等附加集合)。失败不抛错。可选:旧客户端无此方法。 */
   indexItems?(collection: string, items: { id: string; text: string }[]): Promise<void>;
   /** 在指定 collection 内检索。失败返回空数组。可选:旧客户端无此方法。 */
@@ -30,6 +32,7 @@ export const noopMemoryClient: MemoryClient = {
     return [];
   },
   async clearVectors() {},
+  async clearVectorsStrict() {},
   async indexItems() {},
   async searchIn() {
     return [];
@@ -82,20 +85,28 @@ export function createPythonMemoryClient(options?: {
     options?.cliPath ?? new URL('../../../../services/retrieval/cli.py', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
   const run = options?.runCliImpl ?? runCli;
   let disabled = false;
+  let lastError = 'memory cli unavailable';
 
-  const call = async (request: unknown): Promise<CliResult | null> => {
-    if (disabled) return null;
+  const call = async (request: unknown, force = false): Promise<CliResult | null> => {
+    if (disabled && !force) return null;
     try {
       const result = await run(cliPath, pythonExe, request, 30_000);
       options?.onResult?.(true);
       return result;
     } catch (error) {
-      disabled = true; // 进程内禁用:环境不可用时不再每轮重试
+      if (!force) disabled = true;
       const reason = error instanceof Error ? error.message : String(error);
+      lastError = reason;
       console.warn('[memory] retrieval disabled after failure:', reason);
       options?.onResult?.(false, reason);
       return null;
     }
+  };
+
+  const strictCall = async (request: unknown): Promise<CliResult> => {
+    const result = await call(request, true);
+    if (!result) throw new Error(lastError);
+    return result;
   };
 
   return {
@@ -105,14 +116,14 @@ export function createPythonMemoryClient(options?: {
         op: 'index_items',
         kind: collection,
         items: items.map((i) => ({ text: i.text })),
-      });
+      }, true);
     },
     async searchIn(collection, query, topK) {
       const result = await call({ op: 'search', query, top_k: topK, kind: collection });
       return result && result.ok ? (result.hits ?? []) : [];
     },
     async removeCollection(collection) {
-      await call({ op: 'delete_kind', kind: collection });
+      await call({ op: 'delete_kind', kind: collection }, true);
     },
     async indexDialogue(messages) {
       if (messages.length === 0) return;
@@ -124,6 +135,9 @@ export function createPythonMemoryClient(options?: {
     },
     async clearVectors() {
       await call({ op: 'clear' });
+    },
+    async clearVectorsStrict() {
+      await strictCall({ op: 'clear' });
     },
   };
 }

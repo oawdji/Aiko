@@ -35,6 +35,39 @@ const ACTIVE_THRESHOLD_CONFIDENCE = 0.7;
 /** 低风险类型：高置信度冲突可自动 outdated 旧事实（F16 §4.5）。 */
 const AUTO_OUTDATED_TYPES: ReadonlySet<MemoryType> = new Set(['fact', 'goal']);
 
+const NEGATION_RE = /(不喜欢|不爱|不想|不要|没有|不是|不在|从未|绝不|无法|不能|没|无|非)/;
+const normalizeMemoryContent = (content: string): string =>
+  content
+    .toLowerCase()
+    .replace(/(正在|目前|现在|已经|曾经|之前|最近|在)/g, '')
+    .replace(/[\s，。！？、；：“”‘’（）《》【】…—,.!?;:'"()<>{}[\]_-]/g, '');
+
+function bigrams(text: string): Set<string> {
+  const result = new Set<string>();
+  for (let index = 0; index < text.length - 1; index += 1) result.add(text.slice(index, index + 2));
+  return result;
+}
+
+function similarity(left: string, right: string): number {
+  const a = bigrams(left);
+  const b = bigrams(right);
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const token of a) if (b.has(token)) intersection += 1;
+  return intersection / (a.size + b.size - intersection);
+}
+
+function areConflicting(left: string, right: string): boolean {
+  const a = normalizeMemoryContent(left);
+  const b = normalizeMemoryContent(right);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const aNegated = NEGATION_RE.test(a);
+  const bNegated = NEGATION_RE.test(b);
+  if (aNegated === bNegated) return false;
+  return similarity(a.replace(NEGATION_RE, ''), b.replace(NEGATION_RE, '')) >= 0.75;
+}
+
 export type CreateMemoryInput = {
   owner: MemoryOwner;
   type: MemoryType;
@@ -54,36 +87,36 @@ export function createMemory(
   const status =
     input.confidence >= ACTIVE_THRESHOLD_CONFIDENCE ? 'active' : 'candidate';
 
-  // 冲突处理（F16）：不同内容且低风险 → 自动 outdated 同 type 旧事实；
-  // 高风险/低置信度 → 保持双候选，交用户在查看器裁决。
-  let outdatedIds: string[] = [];
-  if (status === 'active' && AUTO_OUTDATED_TYPES.has(input.type)) {
-    const conflicting = listActiveByType(handle, input.owner, input.type).filter(
-      (m) => m.content.toLowerCase() !== input.content.toLowerCase(),
-    );
-    outdatedIds = conflicting.map((m) => m.id);
-  }
+  const result = handle.sqlite.transaction(() => {
+    let outdatedIds: string[] = [];
+    if (status === 'active' && AUTO_OUTDATED_TYPES.has(input.type)) {
+      outdatedIds = listActiveByType(handle, input.owner, input.type)
+        .filter((memory) => areConflicting(memory.content, input.content))
+        .map((memory) => memory.id);
+    }
 
-  const row = insertMemory(handle, {
-    id: `mem_${randomUUID()}`,
-    userId: input.owner.userId,
-    agentId: input.owner.agentId,
-    type: input.type,
-    content: input.content,
-    sourceMessageId: input.sourceMessageId,
-    confidence: input.confidence,
-    status,
-    memoryPad: input.memoryPad,
-    arousal: input.arousal,
-    halfLifeHours: input.halfLifeHours,
-    strength: 1,
-    createdAt: input.now,
-    updatedAt: input.now,
-  });
+    const row = insertMemory(handle, {
+      id: `mem_${randomUUID()}`,
+      userId: input.owner.userId,
+      agentId: input.owner.agentId,
+      type: input.type,
+      content: input.content,
+      sourceMessageId: input.sourceMessageId,
+      confidence: input.confidence,
+      status,
+      memoryPad: input.memoryPad,
+      arousal: input.arousal,
+      halfLifeHours: input.halfLifeHours,
+      strength: 1,
+      createdAt: input.now,
+      updatedAt: input.now,
+    });
 
-  if (outdatedIds.length > 0) markOutdated(handle, outdatedIds, input.now);
+    if (outdatedIds.length > 0) markOutdated(handle, outdatedIds, input.now);
+    return { row, outdatedIds };
+  })();
 
-  return { memory: toDto(row), outdatedIds };
+  return { memory: toDto(result.row), outdatedIds: result.outdatedIds };
 }
 
 function requireMemory(handle: DbHandle, owner: MemoryOwner, id: string) {
@@ -209,15 +242,22 @@ export function clearAllMemories(
       .get(owner.userId, owner.agentId) as { n: number }
   ).n;
 
+  const hasFts = !!handle.sqlite
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")
+    .get();
   handle.sqlite.transaction(() => {
+    if (hasFts) {
+      handle.sqlite
+        .prepare(
+          `DELETE FROM memories_fts WHERE memory_id IN (
+             SELECT id FROM memories WHERE user_id = ? AND agent_id = ?
+           )`,
+        )
+        .run(owner.userId, owner.agentId);
+    }
     handle.sqlite
       .prepare('DELETE FROM memories WHERE user_id = ? AND agent_id = ?')
       .run(owner.userId, owner.agentId);
-    try {
-      handle.sqlite.prepare('DELETE FROM memories_fts').run();
-    } catch {
-      // memories_fts 未创建时跳过（与 data-control.deleteAllData 同策略）
-    }
   })();
 
   return { clearedAt, count };

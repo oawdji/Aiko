@@ -1,3 +1,5 @@
+import { existsSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import { eq, ne } from 'drizzle-orm';
 import type { DbHandle } from '../db/client';
 import {
@@ -5,18 +7,33 @@ import {
   appSettings,
   conversationSummaries,
   conversations,
+  diaryEntries,
   memories,
   messages,
+  personaProposals,
   personaVersions,
+  proactiveMessages,
   promptSnapshots,
+  relationshipDimensions,
   stateEvents,
 } from '../db/schema';
+import { getSharedMemoryClient } from '../chat/memory-client';
 
-/**
- * 数据控制（F32/F33，memory-emotion-design.md §7.3）：
- * - 导出：全量 JSON；已删除记忆只保留操作审计（id/status/时间），不含内容（F18）；
- * - 删除：单事务清空用户数据并重置 Agent 状态快照，返回任务状态与派生数据处理说明。
- */
+
+function tableExists(handle: DbHandle, table: string): boolean {
+  return !!handle.sqlite
+    .prepare("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?")
+    .get(table);
+}
+
+function selectOptionalTable(handle: DbHandle, table: string): unknown[] {
+  return tableExists(handle, table) ? handle.sqlite.prepare(`SELECT * FROM ${table}`).all() : [];
+}
+
+function countTable(handle: DbHandle, table: string): number {
+  if (!tableExists(handle, table)) return 0;
+  return (handle.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+}
 
 export function exportAllData(handle: DbHandle): Record<string, unknown> {
   const activeMemories = handle.db
@@ -29,13 +46,23 @@ export function exportAllData(handle: DbHandle): Record<string, unknown> {
     .from(memories)
     .where(eq(memories.status, 'deleted'))
     .all();
+  const safeSettings = handle.db
+    .select()
+    .from(appSettings)
+    .all()
+    .filter((row) => row.key !== 'llm_api_key')
+    .map((row) => ({
+      key: row.key,
+      valueJson: row.valueJson,
+      updatedAt: row.updatedAt,
+    }));
 
   return {
     exportedAt: new Date().toISOString(),
     format: 'aiko-export-v1',
     agents: handle.db.select().from(agents).all(),
     personaVersions: handle.db.select().from(personaVersions).all(),
-    appSettings: handle.db.select().from(appSettings).all(),
+    appSettings: safeSettings,
     conversations: handle.db.select().from(conversations).all(),
     messages: handle.db.select().from(messages).all(),
     stateEvents: handle.db.select().from(stateEvents).all(),
@@ -43,7 +70,23 @@ export function exportAllData(handle: DbHandle): Record<string, unknown> {
     promptSnapshots: handle.db.select().from(promptSnapshots).all(),
     memories: activeMemories,
     deletedMemoriesAudit: deletedAudit,
+    diaryEntries: handle.db.select().from(diaryEntries).all(),
+    relationshipDimensions: handle.db.select().from(relationshipDimensions).all(),
+    personaProposals: handle.db.select().from(personaProposals).all(),
+    proactiveMessages: handle.db.select().from(proactiveMessages).all(),
+    books: selectOptionalTable(handle, 'books'),
+    bookChunks: selectOptionalTable(handle, 'book_chunks'),
+    readingSessions: selectOptionalTable(handle, 'reading_sessions'),
+    readingNotes: selectOptionalTable(handle, 'reading_notes'),
+    readingReactions: selectOptionalTable(handle, 'reading_reactions'),
   };
+}
+
+export class DataCleanupError extends Error {
+  constructor(detail: string) {
+    super(`data cleanup failed: ${detail}`);
+    this.name = 'DataCleanupError';
+  }
 }
 
 export type DeleteDataResult = {
@@ -56,36 +99,60 @@ export type DeleteDataResult = {
     memories: number;
     summaries: number;
     promptSnapshots: number;
+    diaries: number;
+    relationships: number;
+    personaProposals: number;
+    proactiveMessages: number;
+    books: number;
+    readingSessions: number;
+    readingNotes: number;
   };
   derivedDataPolicy: string[];
 };
 
-/** 清空用户数据（单事务）；保留 agents 人格锚点与 app_settings 配置。 */
-export function deleteAllData(handle: DbHandle): DeleteDataResult {
-  const count = (n: unknown) => (n as { n: number }).n;
+/** 清空用户数据；保留人格锚点和非敏感设置，API Key 必须清除。 */
+export async function deleteAllData(handle: DbHandle): Promise<DeleteDataResult> {
   const countsBefore = {
-    messages: count(handle.sqlite.prepare('SELECT COUNT(*) AS n FROM messages').get()),
-    conversations: count(handle.sqlite.prepare('SELECT COUNT(*) AS n FROM conversations').get()),
-    stateEvents: count(handle.sqlite.prepare('SELECT COUNT(*) AS n FROM state_events').get()),
-    memories: count(handle.sqlite.prepare('SELECT COUNT(*) AS n FROM memories').get()),
-    summaries: count(
-      handle.sqlite.prepare('SELECT COUNT(*) AS n FROM conversation_summaries').get(),
-    ),
-    promptSnapshots: count(
-      handle.sqlite.prepare('SELECT COUNT(*) AS n FROM prompt_snapshots').get(),
-    ),
+    messages: countTable(handle, 'messages'),
+    conversations: countTable(handle, 'conversations'),
+    stateEvents: countTable(handle, 'state_events'),
+    memories: countTable(handle, 'memories'),
+    summaries: countTable(handle, 'conversation_summaries'),
+    promptSnapshots: countTable(handle, 'prompt_snapshots'),
+    diaries: countTable(handle, 'diary_entries'),
+    relationships: countTable(handle, 'relationship_dimensions'),
+    personaProposals: countTable(handle, 'persona_proposals'),
+    proactiveMessages: countTable(handle, 'proactive_messages'),
+    books: countTable(handle, 'books'),
+    readingSessions: countTable(handle, 'reading_sessions'),
+    readingNotes: countTable(handle, 'reading_notes'),
   };
 
   handle.sqlite.transaction(() => {
-    // 外键依赖顺序：子表先行；memories_fts 可能不存在（未启用检索），容错处理
-    for (const table of ['prompt_snapshots', 'conversation_summaries', 'memories_fts', 'memories', 'state_events', 'messages', 'conversations']) {
-      try {
+    for (const table of [
+      'reading_reactions',
+      'reading_notes',
+      'reading_sessions',
+      'book_chunks_fts',
+      'book_chunks',
+      'books',
+      'proactive_messages',
+      'persona_proposals',
+      'diary_entries',
+      'relationship_dimensions',
+      'prompt_snapshots',
+      'conversation_summaries',
+      'memories_fts',
+      'memories',
+      'state_events',
+      'messages',
+      'conversations',
+    ]) {
+      if (tableExists(handle, table)) {
         handle.sqlite.exec(`DELETE FROM ${table};`);
-      } catch {
-        // memories_fts 未创建时跳过
       }
     }
-    // 派生状态：Agent 快照回归初始基线
+    handle.sqlite.prepare("DELETE FROM app_settings WHERE key = 'llm_api_key'").run();
     handle.sqlite
       .prepare(
         "UPDATE agents SET current_valence = baseline_valence, current_arousal = baseline_arousal, current_dominance = baseline_dominance, current_tag = 'neutral', state_updated_at = ?",
@@ -93,16 +160,36 @@ export function deleteAllData(handle: DbHandle): DeleteDataResult {
       .run(new Date().toISOString());
   })();
 
+  const dataDir = path.dirname(handle.databasePath);
+  const vectorDbPath = process.env.MEMORY_DB_PATH
+    ? path.resolve(process.env.MEMORY_DB_PATH)
+    : path.join(dataDir, 'memory-vectors.db');
+  if (existsSync(vectorDbPath)) {
+    try {
+      const client = getSharedMemoryClient();
+      if (client.clearVectorsStrict) await client.clearVectorsStrict();
+      else await client.clearVectors();
+    } catch (error) {
+      throw new DataCleanupError(error instanceof Error ? error.message : 'vector cleanup failed');
+    }
+  }
+
+  try {
+    rmSync(path.join(dataDir, 'books'), { recursive: true, force: true });
+  } catch (error) {
+    throw new DataCleanupError(error instanceof Error ? error.message : 'book files cleanup failed');
+  }
+
   return {
     ok: true,
     deletedAt: new Date().toISOString(),
     counts: countsBefore,
     derivedDataPolicy: [
       '情绪状态已重置为角色基线',
-      '长期记忆与全文索引已清空',
-      '会话摘要已清空',
-      'Prompt 快照已清空',
-      '人格锚点与版本历史已保留',
+      '长期记忆、日记、关系、共读与插件数据已清空',
+      '会话摘要与 Prompt 快照已清空',
+      '语义向量库与书籍文件已清空',
+      'LLM API Key 已清除，人格锚点与其他设置已保留',
     ],
   };
 }

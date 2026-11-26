@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
+import type { ApiError } from '@aiko/shared';
 import { getDb } from '../db';
-import { deleteAllData, exportAllData } from './service';
+import { DataCleanupError, deleteAllData, exportAllData } from './service';
 
 /**
  * 数据控制接口（api-contract §6.7）：
@@ -9,4 +10,17 @@ import { deleteAllData, exportAllData } from './service';
  */
 export const dataControlRoute = new Hono()
   .get('/export', (c) => c.json(exportAllData(getDb())))
-  .delete('/data', (c) => c.json(deleteAllData(getDb())));
+  .delete('/data', async (c) => {
+    try {
+      return c.json(await deleteAllData(getDb()));
+    } catch (error) {
+      if (error instanceof DataCleanupError) {
+        const body: ApiError = {
+          code: 'DATA_CLEANUP_FAILED',
+          message: error.message,
+        };
+        return c.json(body, 500);
+      }
+      throw error;
+    }
+  });

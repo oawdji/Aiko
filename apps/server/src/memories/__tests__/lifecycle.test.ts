@@ -151,7 +151,11 @@ describe('summary trigger (F14)', () => {
     expect(row.end_message_id).toBe(`msg_lc_${SUMMARY_MESSAGE_THRESHOLD + 1}`);
 
     const second = maybeTriggerSummary(handle, 'conv_lc', DEFAULT_AGENT_ID, NOW);
-    expect(second.triggered).toBe(false);
+    expect(second.triggered).toBe(true);
+    expect(second.summaryId).toBe(first.summaryId);
+    expect(
+      handle.sqlite.prepare("SELECT COUNT(*) AS n FROM conversation_summaries WHERE status = 'pending'").get(),
+    ).toEqual({ n: 1 });
   });
 
   it('runSummaryTask fills content via LLM and marks ready; failures mark failed', async () => {

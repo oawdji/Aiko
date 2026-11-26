@@ -215,6 +215,7 @@ export const ApiErrorCodeSchema = z.enum([
   'RULE_VERSION_MISMATCH',
   'RATE_LIMITED',
   'LLM_REQUEST_FAILED',
+  'DATA_CLEANUP_FAILED',
   'INTERNAL_ERROR',
   // 受控人格演化（P3）
   'PERSONA_PROPOSAL_NOT_FOUND',

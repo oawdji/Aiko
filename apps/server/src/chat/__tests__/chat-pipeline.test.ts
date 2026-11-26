@@ -205,7 +205,8 @@ describe('chat pipeline (方案 1:聊天前独立情绪抽取)', () => {
     }), undefined, extractNull);
 
     const response = createChatResponse(handle, pipeline, NOW);
-    await readSse(response);
+    const sse = await readSse(response);
+    expect(sse).toContain('LLM request failed');
 
     const failedCount = handle.sqlite
       .prepare("SELECT COUNT(*) AS n FROM messages WHERE conversation_id = 'conv_pipe' AND status = 'failed' AND error_code = 'LLM_REQUEST_FAILED'")

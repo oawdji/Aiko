@@ -18,7 +18,10 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-DEFAULT_DB_PATH = os.environ.get("MEMORY_DB_PATH", os.path.join("data", "memory-vectors.db"))
+DEFAULT_DATA_DIR = os.environ.get("DATA_DIR", "data")
+DEFAULT_DB_PATH = os.environ.get(
+    "MEMORY_DB_PATH", os.path.join(DEFAULT_DATA_DIR, "memory-vectors.db")
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS memories (
@@ -54,14 +57,10 @@ class VectorStore:
         os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
         with self._connect() as conn, conn:
             conn.executescript(_SCHEMA)
-            try:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(memories)")}
+            if "kind" not in columns:
                 conn.execute("ALTER TABLE memories ADD COLUMN kind TEXT NOT NULL DEFAULT 'memory'")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE memories ADD COLUMN kind TEXT NOT NULL DEFAULT 'memory'")
-            except sqlite3.OperationalError:
-                pass
+            conn.execute("CREATE INDEX IF NOT EXISTS memories_kind_idx ON memories(kind)")
 
     def _connect(self):
         # 显式 closing:sqlite3 的上下文管理器只管事务不关连接,
@@ -91,7 +90,7 @@ class VectorStore:
         ]
         with self._connect() as conn, conn:
             conn.executemany(
-                "INSERT INTO memories (text, timestamp, source, turn, tags, vector, kind) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO memories (text, timestamp, source, turn, tags, vector, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
 
@@ -99,11 +98,17 @@ class VectorStore:
         with self._connect() as conn:
             return int(conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0])
 
-    def _load_all(self) -> tuple[list[tuple], np.ndarray]:
+    def _load_all(self, kind: str | None = None) -> tuple[list[tuple], np.ndarray]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT text, timestamp, source, turn, tags, vector FROM memories"
-            ).fetchall()
+            if kind is None:
+                rows = conn.execute(
+                    "SELECT text, timestamp, source, turn, tags, vector FROM memories"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT text, timestamp, source, turn, tags, vector FROM memories WHERE kind = ?",
+                    (kind,),
+                ).fetchall()
         if not rows:
             return [], np.empty((0, 0), dtype=np.float32)
         matrix = np.frombuffer(
@@ -112,21 +117,16 @@ class VectorStore:
         return rows, matrix
 
     def clear(self) -> int:
-        """清空全部向量数据，返回删除条数（清空对话时由上层调用）。"""
-        with self._connect() as conn, conn:
-            cur = conn.execute("DELETE FROM memories")
-            return cur.rowcount
+        """清空对话向量，返回删除条数；书籍等附加集合保持不变。"""
+        return self.delete_kind("memory")
 
     def delete_kind(self, kind: str) -> int:
         with self._connect() as conn, conn:
             cur = conn.execute("DELETE FROM memories WHERE kind = ?", (kind,))
             return cur.rowcount
 
-    def search(self, query_vector: np.ndarray, top_k: int = 5, kind=None) -> list[StoredMemory]:
-        """全量余弦检索。query_vector 需已归一化(T2 的 embed 输出满足)。
-
-        库为空返回空列表,不抛错(降级约定)。
-        """
+    def search(self, query_vector: np.ndarray, top_k: int = 5, kind: str | None = "memory") -> list[StoredMemory]:
+        """在指定集合内做全量余弦检索；默认只检索对话记忆。"""
         rows, matrix = self._load_all(kind)
         if not rows or top_k <= 0:
             return []

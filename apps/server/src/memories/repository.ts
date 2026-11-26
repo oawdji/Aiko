@@ -36,9 +36,11 @@ export function toDto(row: Memory): MemoryFactDTO {
 }
 
 export function insertMemory(handle: DbHandle, values: NewMemory): Memory {
-  const row = handle.db.insert(memories).values(values).returning().get();
-  syncFts(handle, row.id, row.content);
-  return row;
+  return handle.sqlite.transaction(() => {
+    const row = handle.db.insert(memories).values(values).returning().get();
+    syncFts(handle, row.id, row.content);
+    return row;
+  })();
 }
 
 /** FTS 同步（内容写入/修正时调用）；本期无物理删除，软删由检索 status 过滤。 */
@@ -134,14 +136,16 @@ export function updateMemoryRow(
   id: string,
   patch: Partial<Pick<Memory, 'content' | 'type' | 'status' | 'updatedAt'>>,
 ): Memory {
-  const row = handle.db
-    .update(memories)
-    .set(patch)
-    .where(eq(memories.id, id))
-    .returning()
-    .get();
-  if (patch.content !== undefined && row) syncFts(handle, id, row.content);
-  return row;
+  return handle.sqlite.transaction(() => {
+    const row = handle.db
+      .update(memories)
+      .set(patch)
+      .where(eq(memories.id, id))
+      .returning()
+      .get();
+    if (patch.content !== undefined && row) syncFts(handle, id, row.content);
+    return row;
+  })();
 }
 
 export type SameTypeActiveMemory = Pick<

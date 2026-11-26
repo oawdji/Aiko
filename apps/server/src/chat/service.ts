@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import {
   createUIMessageStream,
   createUIMessageStreamResponse,
@@ -39,7 +39,7 @@ import { getDefaultMemoryRetriever } from '../plugins/retriever';
 import { maybeEvaluateRelationship } from '../relationship/classify';
 import { loadMemoryConfig } from '../config/memory';
 import type { MemoryClient } from './memory-client';
-import { scheduleFactExtraction } from '../extraction/pipeline';
+import { createDefaultExtractComplete, scheduleFactExtraction } from '../extraction/pipeline';
 import { searchMemories, updateLastAccessed } from '../memories/retrieval';
 import { maybeTriggerSummary, reconsolidateHits, runSummaryTask } from '../memories/lifecycle';
 import { isDebugModeEnabled } from '../settings/service';
@@ -109,6 +109,8 @@ export type ChatPipelineResult = {
   stateEvent: ChatStateEventData | null;
   /** fire-and-forget 的事实抽取 promise，route 不 await；仅测试用 */
   memoryExtraction?: Promise<number>;
+  /** 重新生成成功后才标记为 SUPERSEDED 的旧回复。 */
+  supersededMessageId?: string;
 };
 
 /** LLM 结果抽象：真实 streamText 与测试 fake 都满足此形状。 */
@@ -301,11 +303,22 @@ export function applyStateEvent(
 }
 
 /** 数据库近期窗口。 */
-export function loadRecentWindow(handle: DbHandle, conversationId: string, limit: number): PromptMessage[] {
+export function loadRecentWindow(
+  handle: DbHandle,
+  conversationId: string,
+  limit: number,
+  excludeMessageId?: string,
+): PromptMessage[] {
   return handle.db
     .select()
     .from(messages)
-    .where(and(eq(messages.conversationId, conversationId), eq(messages.status, 'complete')))
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.status, 'complete'),
+        excludeMessageId ? ne(messages.id, excludeMessageId) : undefined,
+      ),
+    )
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(limit)
     .all()
@@ -321,26 +334,36 @@ function writeAssistantMessage(
     now: string;
     content: string;
     errorCode: string | null;
+    supersededMessageId?: string;
   },
 ): string {
   const messageId = `msg_${randomUUID()}`;
-  handle.db
-    .insert(messages)
-    .values({
-      id: messageId,
-      conversationId: params.conversationId,
-      agentId: params.agentId,
-      userId: LOCAL_USER_ID,
-      role: 'assistant',
-      content: params.content || '（生成失败）',
-      status: params.errorCode ? 'failed' : 'complete',
-      clientMessageId: null,
-      errorCode: params.errorCode,
-      metadataJson: null,
-      createdAt: params.now,
-      updatedAt: params.now,
-    })
-    .run();
+  handle.sqlite.transaction(() => {
+    handle.db
+      .insert(messages)
+      .values({
+        id: messageId,
+        conversationId: params.conversationId,
+        agentId: params.agentId,
+        userId: LOCAL_USER_ID,
+        role: 'assistant',
+        content: params.content || '（生成失败）',
+        status: params.errorCode ? 'failed' : 'complete',
+        clientMessageId: null,
+        errorCode: params.errorCode,
+        metadataJson: null,
+        createdAt: params.now,
+        updatedAt: params.now,
+      })
+      .run();
+    if (params.supersededMessageId) {
+      handle.db
+        .update(messages)
+        .set({ status: 'failed', errorCode: 'SUPERSEDED', updatedAt: params.now })
+        .where(eq(messages.id, params.supersededMessageId))
+        .run();
+    }
+  })();
   return messageId;
 }
 
@@ -390,7 +413,7 @@ export async function runChatPipeline(
   emotionExtractor?: EmotionExtractor,
   memory?: MemoryClient | null,
   /** 重新生成场景：复用已入库的 user 消息（跳过持久化/情绪抽取/事实抽取/摘要触发）。 */
-  existing?: { userMessageId: string; agentId: string },
+  existing?: { userMessageId: string; agentId: string; supersededMessageId?: string },
 ): Promise<ChatPipelineResult> {
   const persisted = existing
     ? { messageId: existing.userMessageId, conversationId: body.conversationId, agentId: existing.agentId }
@@ -406,7 +429,13 @@ export async function runChatPipeline(
   }
   const memoryClient =
     memory === undefined ? getDefaultMemoryRetriever(handle).client() : memory;
-  const recent = loadRecentWindow(handle, persisted.conversationId, 30);
+  const complete = extractComplete ?? createDefaultExtractComplete(handle);
+  const recent = loadRecentWindow(
+    handle,
+    persisted.conversationId,
+    30,
+    existing?.supersededMessageId,
+  );
 
   // 方案 1：聊天前独立抽取情绪 → 落库状态事件（失败降级不产生事件）
   // 重新生成复用已有 user 消息：情绪已随原消息抽取过，不再重复
@@ -462,7 +491,7 @@ export async function runChatPipeline(
         : null,
       now,
     },
-    extractComplete,
+    complete,
   );
 
   // Prompt 注入当前情绪（含本轮抽取后的展示态）——事实收集，文本块由插件生成
@@ -529,17 +558,17 @@ export async function runChatPipeline(
     updateLastAccessed(handle, memoryHits.map((m) => m.id), now);
     reconsolidateHits(handle, memoryHits.map((m) => m.id), now);
     const summary = maybeTriggerSummary(handle, persisted.conversationId, persisted.agentId, now);
-    if (summary.triggered && extractComplete) {
+    if (summary.triggered && summary.summaryId) {
       const status = await runSummaryTask(
         handle,
-        summary.summaryId!,
-        extractComplete,
+        summary.summaryId,
+        complete,
         new Date().toISOString(),
       );
       if (status === 'ready') {
         void publishEvent('summary_ready', {
           conversationId: persisted.conversationId,
-          summaryId: summary.summaryId!,
+          summaryId: summary.summaryId,
         });
       }
       return status;
@@ -599,6 +628,7 @@ export async function runChatPipeline(
     llm,
     stateEvent,
     memoryExtraction,
+    supersededMessageId: existing?.supersededMessageId,
   };
 }
 
@@ -649,6 +679,7 @@ export function createChatResponse(
           now: new Date().toISOString(),
           content,
           errorCode: null,
+          supersededMessageId: pipeline.supersededMessageId,
         });
         void publishEvent('response_completed', {
           conversationId: pipeline.conversationId,
@@ -669,6 +700,10 @@ export function createChatResponse(
           }
         }
       } catch {
+        writer.write({
+          type: 'error',
+          errorText: 'LLM request failed. Please check your settings or retry.',
+        });
         writeAssistantMessage(handle, {
           conversationId: pipeline.conversationId,
           agentId: pipeline.agentId,
@@ -709,8 +744,8 @@ export class RegenerateNotApplicableError extends Error {
 /**
  * 重新生成最后一条 assistant 回复（含失败占位重试）：
  * - 最后一条消息必须是 assistant（streaming 中不可操作；主动消息不可重新生成）；
- * - 不物理删除（conversation_summaries 对消息有 RESTRICT 外键），
- *   而是标记为 failed / SUPERSEDED，前端按该 errorCode 过滤展示；
+ * - 不物理删除（conversation_summaries 对消息有 RESTRICT 外键）；
+ *   新回复完整落库后，旧回复才在同一事务内标记为 failed / SUPERSEDED；
  * - 复用最后一条 user 消息走完整 prompt 组装（existing 路径：
  *   不重复持久化、不重复情绪抽取、不重复事实抽取、不触发摘要）；
  * - LLM 失败时写入新的 failed 占位（与普通聊天行为一致）。
@@ -764,19 +799,6 @@ export async function runRegeneratePipeline(
     throw new RegenerateNotApplicableError('没有可基于的用户消息');
   }
 
-  handle.sqlite.transaction(() => {
-    handle.db
-      .update(messages)
-      .set({
-        status: 'failed',
-        errorCode: 'SUPERSEDED',
-        content: '（已重新生成）',
-        updatedAt: now,
-      })
-      .where(eq(messages.id, last.id))
-      .run();
-  })();
-
   return runChatPipeline(
     handle,
     {
@@ -790,7 +812,7 @@ export async function runRegeneratePipeline(
     undefined,
     undefined,
     memory,
-    { userMessageId: lastUser.id, agentId: conversation.agentId },
+    { userMessageId: lastUser.id, agentId: conversation.agentId, supersededMessageId: last.id },
   );
 }
 

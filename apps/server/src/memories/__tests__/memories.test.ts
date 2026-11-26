@@ -87,6 +87,29 @@ describe('memories service: clear all (F18)', () => {
     expect(body.ok).toBe(true);
     expect(body.count).toBe(0);
   });
+
+  it('does not remove another owner\'s memories or FTS rows', async () => {
+    create({ content: '当前用户的事实' });
+    const other = createMemory(handle, {
+      owner: { userId: 'user_other', agentId: DEFAULT_AGENT_ID },
+      type: 'fact',
+      content: '其他用户的事实',
+      sourceMessageId: 'msg_1',
+      confidence: 0.9,
+      memoryPad: PAD,
+      arousal: 0,
+      halfLifeHours: 72,
+      now: NOW,
+    });
+
+    const res = await memoriesRoute.request('/memories', { method: 'DELETE' });
+    expect(res.status).toBe(200);
+    expect(handle.sqlite.prepare('SELECT status FROM memories WHERE id = ?').get(other.memory.id)).toEqual({ status: 'active' });
+    expect(handle.sqlite.prepare('SELECT COUNT(*) AS n FROM memories_fts WHERE memory_id = ?').get(other.memory.id)).toEqual({ n: 1 });
+
+    handle.sqlite.prepare('DELETE FROM memories_fts WHERE memory_id = ?').run(other.memory.id);
+    handle.sqlite.prepare('DELETE FROM memories WHERE id = ?').run(other.memory.id);
+  });
 });
 
 describe('memories list: total, q filter, source fields', () => {
@@ -151,21 +174,26 @@ describe('memories service: create + conflict (F15/F16)', () => {
     expect(low.memory.status).toBe('candidate');
   });
 
-  it('same-type active conflict is auto-outdated for low-risk types', async () => {
-    const second = create({ content: '用户搬到杭州学杭帮菜' });
+  it('unrelated same-type facts stay active; explicit contradiction outdated the old one', async () => {
+    const unrelated = create({ content: '用户在北京工作' });
+    expect(unrelated.outdatedIds).toEqual([]);
+
+    const second = create({ content: '用户没有在学做饭' });
     expect(second.memory.status).toBe('active');
     expect(second.outdatedIds).toContain(memoryId);
+    expect(second.outdatedIds).not.toContain(unrelated.memory.id);
 
     const res = await memoriesRoute.request('/memories?status=active');
     const body = (await res.json()) as { memories: MemoryFactDTO[] };
     const contents = body.memories.map((m) => m.content);
-    expect(contents).toContain('用户搬到杭州学杭帮菜');
+    expect(contents).toContain('用户在北京工作');
+    expect(contents).toContain('用户没有在学做饭');
     expect(contents).not.toContain('用户正在学做饭');
   });
 
   it('prevents duplicate extraction from the same message', () => {
     expect(() =>
-      create({ sourceMessageId: 'msg_1', content: '用户搬到杭州学杭帮菜' }),
+      create({ sourceMessageId: 'msg_1', content: '用户没有在学做饭' }),
     ).toThrow();
   });
 });
