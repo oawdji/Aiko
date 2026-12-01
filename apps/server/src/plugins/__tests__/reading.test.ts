@@ -29,8 +29,10 @@ let readingContributor: {
 const llmPrompts: Array<{ system: string; prompt: string }> = [];
 const removedCollections: string[] = [];
 const NOTE_COMMENT = '这条划线让我也停了一下。';
+const RECAP_TEXT = '故事线：石猴从石头里蹦了出来。';
 let annotationLlmAvailable = true;
 let annotationLlmEmpty = false;
+let recapFailures = 0;
 let vectorIndexGate: Promise<void> | null = null;
 let onVectorIndexStarted: (() => void) | null = null;
 
@@ -59,6 +61,13 @@ function fakeComplete(input: { system: string; prompt: string }): string {
     return JSON.stringify({
       annotations: [{ chunk, quote: line.slice(0, Math.min(8, line.length)), reaction: '这一处让我停了一下。' }],
     });
+  }
+  if (input.system.includes('到目前为止的故事线')) {
+    if (recapFailures > 0) {
+      recapFailures -= 1;
+      throw new Error('recap llm down');
+    }
+    return RECAP_TEXT;
   }
   return NOTE_COMMENT;
 }
@@ -139,6 +148,8 @@ type ReadingView = {
   annotations: Array<{ id: string; quote: string; content: string; chunkIndex: number }>;
   annotationsStatus: 'pending' | 'ready' | 'failed';
   notes: Array<{ id: string; quote: string; note: string | null; comment: string | null; commentStatus: string | null }>;
+  storySoFar: string;
+  storySoFarStatus: 'pending' | 'ready' | 'failed';
   progress: {
     current: number;
     total: number;
@@ -254,6 +265,80 @@ describe('aiko-bookshelf 共读', () => {
     expect(prompt).toContain('第二段关键标记');
     expect(prompt).toContain('这一处让我停了一下');
     expect(prompt).not.toContain('第三段未来标记');
+  });
+
+  it('翻章后滚动更新故事线，并注入下一章批注重试与聊天上下文', async () => {
+    const markers = ['第一段标记', '第二段关键标记', '第三段未来标记'];
+    const bookId = await uploadBook(markers);
+    const started = await startReading(bookId);
+    expect(started.view.storySoFar).toBe('');
+
+    const next = await app.request(`/api/reading/sessions/${started.view.session.id}/next?agentId=${DEFAULT_AGENT_ID}`, {
+      method: 'POST',
+    });
+    expect(next.status).toBe(200);
+    const nextBody = (await next.json()) as { view: ReadingView };
+    expect(nextBody.view.storySoFarStatus).toBe('pending');
+
+    let view = nextBody.view;
+    for (let attempt = 0; attempt < 100 && view.storySoFarStatus !== 'ready'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      view = await fetchView(started.view.session.id);
+    }
+    expect(view.storySoFarStatus).toBe('ready');
+    expect(view.storySoFar).toBe(RECAP_TEXT);
+
+    // 故事线就绪后再重试本章批注，批注 prompt 应包含故事线
+    const retry = await app.request(
+      `/api/reading/sessions/${started.view.session.id}/annotations/retry?agentId=${DEFAULT_AGENT_ID}`,
+      { method: 'POST' },
+    );
+    expect(retry.status).toBe(200);
+    await waitForAnnotations(started.view.session.id);
+    const annotationPrompts = llmPrompts.filter(
+      (item) => item.system.includes('划线批注') && item.prompt.includes('第二段关键标记'),
+    );
+    expect(annotationPrompts.at(-1)?.prompt).toContain(RECAP_TEXT);
+
+    // 聊天上下文注入故事线，且仍不越过后续章节
+    const prompt = readingPrompt();
+    expect(prompt).toContain(RECAP_TEXT);
+    expect(prompt).not.toContain('第三段未来标记');
+  });
+
+  it('故事线生成失败后，下一次翻章会把漏掉的章节一并补进故事线', async () => {
+    const markers = ['第一段标记', '第二段关键标记', '第三段未来标记'];
+    const bookId = await uploadBook(markers);
+    const started = await startReading(bookId);
+    const sessionId = started.view.session.id;
+
+    recapFailures = 1;
+    try {
+      await app.request(`/api/reading/sessions/${sessionId}/next?agentId=${DEFAULT_AGENT_ID}`, { method: 'POST' });
+      let view = await fetchView(sessionId);
+      for (let attempt = 0; attempt < 100 && view.storySoFarStatus === 'pending'; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        view = await fetchView(sessionId);
+      }
+      expect(view.storySoFarStatus).toBe('failed');
+
+      // 第二次翻章：生成范围从上次成功覆盖的位置之后开始，失败的第一章一并补上
+      recapFailures = 0;
+      await app.request(`/api/reading/sessions/${sessionId}/next?agentId=${DEFAULT_AGENT_ID}`, { method: 'POST' });
+      let repaired = await fetchView(sessionId);
+      for (let attempt = 0; attempt < 100 && repaired.storySoFarStatus !== 'ready'; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        repaired = await fetchView(sessionId);
+      }
+      expect(repaired.storySoFarStatus).toBe('ready');
+      expect(repaired.storySoFar).toBe(RECAP_TEXT);
+      const recapPrompt = llmPrompts.filter((item) => item.system.includes('到目前为止的故事线')).at(-1);
+      expect(recapPrompt?.prompt).toContain('第一段标记');
+      expect(recapPrompt?.prompt).toContain('第二段关键标记');
+      expect(recapPrompt?.prompt).not.toContain('第三段未来标记');
+    } finally {
+      recapFailures = 0;
+    }
   });
 
   it('短末块只在同一章节内合并，避免章节标题与正文错位', async () => {

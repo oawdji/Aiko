@@ -86,6 +86,8 @@ export const ReadingViewDTOSchema = z.object({
   annotations: z.array(ReadingAnnotationDTOSchema),
   annotationsStatus: ReadingAnnotationStatusSchema,
   notes: z.array(ReadingNoteDTOSchema),
+  storySoFar: z.string(),
+  storySoFarStatus: z.enum(['pending', 'ready', 'failed']),
   progress: ReadingProgressSchema,
 });
 

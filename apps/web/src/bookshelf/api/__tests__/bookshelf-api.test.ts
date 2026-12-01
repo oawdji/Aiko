@@ -45,6 +45,8 @@ const view = {
   annotations: [],
   annotationsStatus: 'ready',
   notes: [],
+  storySoFar: '',
+  storySoFarStatus: 'ready',
   progress: { current: 1, total: 3, percent: 33, chapterCurrent: 1, chapterTotal: 1 },
 };
 

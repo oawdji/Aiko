@@ -87,11 +87,12 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
 
   const pendingAnnotations = view?.annotationsStatus === 'pending';
   const pendingComments = view?.notes.some((note) => note.commentStatus === 'pending') ?? false;
+  const pendingRecap = view?.storySoFarStatus === 'pending';
   const pollingSessionId = view?.session.id;
   const pollingChapterKey = view?.chapter.key;
 
   useEffect(() => {
-    if (!pollingSessionId || (!pendingAnnotations && !pendingComments)) return;
+    if (!pollingSessionId || (!pendingAnnotations && !pendingComments && !pendingRecap)) return;
     let stopped = false;
     const timer = setInterval(() => {
       void fetchReadingSession(pollingSessionId, agentId)
@@ -111,7 +112,7 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [pollingSessionId, pollingChapterKey, pendingAnnotations, pendingComments, agentId]);
+  }, [pollingSessionId, pollingChapterKey, pendingAnnotations, pendingComments, pendingRecap, agentId]);
 
   const runViewAction = useCallback(async (action: () => Promise<ReadingViewDTO>) => {
     setTurning(true);
@@ -490,16 +491,15 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
 
                 <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-neutral-300">Aiko 的批注</h3>
-                    {view.annotationsStatus === 'failed' && (
-                      <button
-                        type="button"
-                        onClick={() => void runViewAction(() => retryReadingAnnotations(view.session.id, agentId))}
-                        className="text-[11px] text-amber-400 hover:text-amber-300"
-                      >
-                        重新生成
-                      </button>
-                    )}
+                    <h3 className="aiko-sticker">Aiko 的批注</h3>
+                    <button
+                      type="button"
+                      onClick={() => void runViewAction(() => retryReadingAnnotations(view.session.id, agentId))}
+                      disabled={view.annotationsStatus === 'pending'}
+                      className="text-[11px] text-amber-400 hover:text-amber-300 disabled:opacity-40"
+                    >
+                      {view.annotationsStatus === 'pending' ? '生成中…' : '重新生成本章批注'}
+                    </button>
                   </div>
                   {view.annotationsStatus === 'pending' ? (
                     <p className="text-xs leading-6 text-neutral-500">她正在这一章的书页边写下想法…</p>
@@ -559,8 +559,38 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                   )}
                 </div>
 
+                {view.storySoFarStatus !== 'ready' || view.storySoFar ? (
+                  <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
+                    <h3 className="aiko-sticker mb-1.5">她记着的故事线</h3>
+                    {view.storySoFarStatus === 'pending' ? (
+                      <p className="text-xs leading-6 text-neutral-500">她正在整理前面读过的故事…</p>
+                    ) : view.storySoFarStatus === 'failed' ? (
+                      <>
+                        {view.storySoFar ? (
+                          <p className="text-xs leading-5 text-neutral-400">{view.storySoFar}</p>
+                        ) : null}
+                        <p className="text-[11px] leading-5 text-neutral-600">这次故事线没更新成功，下次翻章会自动再试。</p>
+                      </>
+                    ) : (
+                      <p className="text-xs leading-5 text-neutral-400">{view.storySoFar}</p>
+                    )}
+                  </div>
+                ) : null}
+
                 <div className="rounded border border-neutral-800 p-3 text-[11px] leading-5 text-neutral-500">
                   共读中，她也能在聊天里接着聊这本书。她只知道读到的章节；没读到的地方，她会坦白说不知道。
+                </div>
+
+                <div className="flex items-center justify-between rounded border border-neutral-800 p-2.5">
+                  <span className="text-[11px] text-neutral-500">进度：第 {view.progress.chapterCurrent} / {view.progress.chapterTotal} 章</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleReset()}
+                    disabled={turning}
+                    className="rounded border border-neutral-700 px-2 py-1 text-[11px] text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+                  >
+                    {resetArmed ? '确认重置？划线会留在旧进度里' : '重置进度'}
+                  </button>
                 </div>
               </aside>
             </div>
