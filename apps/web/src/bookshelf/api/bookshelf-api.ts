@@ -112,12 +112,12 @@ export function previousReading(
   }).then((response) => response.view);
 }
 
-export function reactReading(
+export function retryReadingAnnotations(
   sessionId: string,
   agentId: string,
   options: RequestOptions = {},
 ): Promise<ReadingViewDTO> {
-  return requestJson(sessionPath(sessionId, agentId, 'react'), ReadingViewResponseSchema, {
+  return requestJson(sessionPath(sessionId, agentId, 'annotations/retry'), ReadingViewResponseSchema, {
     ...options,
     method: 'POST',
   }).then((response) => response.view);

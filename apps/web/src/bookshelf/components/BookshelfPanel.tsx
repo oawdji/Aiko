@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import type { BookDTO, ReadingNoteDTO, ReadingViewDTO } from '@aiko/shared';
 import {
   addReadingNote,
   deleteBook,
   fetchActiveReading,
   fetchBooks,
+  fetchReadingSession,
   finishReading,
   nextReading,
   previousReading,
-  reactReading,
   resetReading,
+  retryReadingAnnotations,
   startReading,
   uploadBook,
 } from '../api/bookshelf-api';
@@ -20,13 +21,19 @@ const STATUS_LABELS: Record<BookDTO['status'], string> = {
   failed: '解析失败',
 };
 
+const POPOVER_WIDTH = 320;
+
 type Props = {
   open: boolean;
   agentId: string;
   onClose: () => void;
 };
 
-type NoteDraft = { quote: string; note: string };
+type NoteDraft = { quote: string; note: string; chunkIndex: number };
+type MarkTarget = { kind: 'annotation' | 'note'; id: string };
+type ActivePopover = MarkTarget & { top: number; left: number };
+
+type MarkRange = { start: number; end: number; target: MarkTarget };
 
 export function BookshelfPanel({ open, agentId, onClose }: Props) {
   const [books, setBooks] = useState<BookDTO[]>([]);
@@ -39,10 +46,10 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null);
   const [resetArmed, setResetArmed] = useState(false);
-  const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
+  const [activePopover, setActivePopover] = useState<ActivePopover | null>(null);
   const articleRef = useRef<HTMLElement>(null);
-  const reactionRef = useRef<HTMLDivElement>(null);
+  const markRefs = useRef(new Map<string, HTMLElement>());
   const requestIdRef = useRef(0);
 
   const refreshBooks = useCallback(async () => {
@@ -73,15 +80,38 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
   }, [open, agentId]);
 
   useEffect(() => {
-    setSelectedQuote(null);
     setNoteDraft(null);
-  }, [view?.chunk?.index, view?.session.id]);
+    setActivePopover(null);
+    articleRef.current?.scrollTo({ top: 0 });
+  }, [view?.chapter.key, view?.session.id]);
+
+  const pendingAnnotations = view?.annotationsStatus === 'pending';
+  const pendingComments = view?.notes.some((note) => note.commentStatus === 'pending') ?? false;
+  const pollingSessionId = view?.session.id;
+  const pollingChapterKey = view?.chapter.key;
 
   useEffect(() => {
-    if (!turning && view?.reaction) {
-      reactionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [turning, view?.reaction?.id]);
+    if (!pollingSessionId || (!pendingAnnotations && !pendingComments)) return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      void fetchReadingSession(pollingSessionId, agentId)
+        .then((next) => {
+          if (stopped) return;
+          setView((current) =>
+            current && current.session.id === next.session.id && current.chapter.key === next.chapter.key
+              ? next
+              : current,
+          );
+        })
+        .catch(() => {
+          // 轮询失败静默，等待下一轮
+        });
+    }, 1500);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [pollingSessionId, pollingChapterKey, pendingAnnotations, pendingComments, agentId]);
 
   const runViewAction = useCallback(async (action: () => Promise<ReadingViewDTO>) => {
     setTurning(true);
@@ -152,23 +182,28 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
     if (!anchor || !focus || !articleRef.current?.contains(anchor) || !articleRef.current.contains(focus)) return;
     const quote = selection.toString().trim();
     if (!quote) return;
-    setSelectedQuote(quote.slice(0, 500));
-    setNoteDraft({ quote: quote.slice(0, 500), note: '' });
+    const anchorElement = anchor instanceof Element ? anchor : anchor.parentElement;
+    const paragraph = anchorElement?.closest<HTMLElement>('[data-chunk-index]');
+    const focusElement = focus instanceof Element ? focus : focus.parentElement;
+    const focusParagraph = focusElement?.closest<HTMLElement>('[data-chunk-index]');
+    const chunkIndex = Number((paragraph ?? focusParagraph)?.dataset.chunkIndex ?? Number.NaN);
+    if (!Number.isInteger(chunkIndex)) return;
+    setNoteDraft({ quote: quote.slice(0, 500), note: '', chunkIndex });
+    setActivePopover(null);
   };
 
   const saveNote = async () => {
-    if (!view?.chunk || !noteDraft?.quote.trim()) return;
+    if (!view || !noteDraft?.quote.trim()) return;
     setSavingNote(true);
     setError(null);
     try {
-      const note = await addReadingNote(
-        view.session.id,
-        agentId,
-        { chunkIndex: view.chunk.index, quote: noteDraft.quote, note: noteDraft.note },
-      );
+      const note = await addReadingNote(view.session.id, agentId, {
+        chunkIndex: noteDraft.chunkIndex,
+        quote: noteDraft.quote,
+        note: noteDraft.note,
+      });
       setView({ ...view, notes: [note, ...view.notes] });
       setNoteDraft(null);
-      setSelectedQuote(null);
       window.getSelection()?.removeAllRanges();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '划线保存失败');
@@ -196,11 +231,97 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
     }
   };
 
+  const openPopover = (target: MarkTarget, element?: HTMLElement | null) => {
+    if (!element) {
+      setActivePopover({
+        ...target,
+        top: Math.max(24, window.innerHeight / 2 - 120),
+        left: Math.max(8, window.innerWidth / 2 - POPOVER_WIDTH / 2),
+      });
+      return;
+    }
+    const rect = element.getBoundingClientRect();
+    const top = rect.bottom + 8 + 200 < window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - 220);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - POPOVER_WIDTH - 8));
+    setActivePopover({ ...target, top, left });
+  };
+
+  const focusMark = (target: MarkTarget) => {
+    const element = markRefs.current.get(`${target.kind}:${target.id}`);
+    element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    openPopover(target, element);
+  };
+
   if (!open) return null;
 
-  const current = view?.progress.current ?? 0;
-  const total = view?.progress.total ?? 0;
-  const atEnd = !!view && current >= total && total > 0;
+  const atEnd = !!view && view.progress.chapterTotal > 0 && view.progress.chapterCurrent >= view.progress.chapterTotal;
+  const activeAnnotation =
+    activePopover?.kind === 'annotation'
+      ? view?.annotations.find((annotation) => annotation.id === activePopover.id)
+      : undefined;
+  const activeNote =
+    activePopover?.kind === 'note' ? view?.notes.find((note) => note.id === activePopover.id) : undefined;
+
+  const renderChunk = (chunk: ReadingViewDTO['chapter']['chunks'][number]): ReactNode => {
+    if (!view) return null;
+    const { content } = chunk;
+    const marks: MarkRange[] = [];
+    for (const annotation of view.annotations) {
+      if (annotation.chunkIndex !== chunk.index) continue;
+      if (annotation.startOffset < 0 || annotation.endOffset > content.length) continue;
+      marks.push({
+        start: annotation.startOffset,
+        end: annotation.endOffset,
+        target: { kind: 'annotation', id: annotation.id },
+      });
+    }
+    for (const note of view.notes) {
+      if (note.chunkIndex !== chunk.index) continue;
+      const start = content.indexOf(note.quote);
+      if (start < 0) continue;
+      marks.push({ start, end: start + note.quote.length, target: { kind: 'note', id: note.id } });
+    }
+    marks.sort((a, b) => a.start - b.start || b.end - a.end);
+    const segments: ReactNode[] = [];
+    let position = 0;
+    for (const mark of marks) {
+      if (mark.start < position) continue;
+      if (mark.start > position) segments.push(content.slice(position, mark.start));
+      const key = `${mark.target.kind}:${mark.target.id}`;
+      segments.push(
+        <mark
+          key={key}
+          ref={(element) => {
+            if (element) markRefs.current.set(key, element);
+          }}
+          role="button"
+          tabIndex={0}
+          onClick={(event) => openPopover(mark.target, event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') openPopover(mark.target, event.currentTarget);
+          }}
+          className={`cursor-pointer rounded-sm px-0.5 text-inherit ${
+            mark.target.kind === 'annotation'
+              ? 'bg-amber-400/10 underline decoration-amber-400/70 decoration-2 underline-offset-4 hover:bg-amber-400/20'
+              : 'bg-sky-400/10 underline decoration-sky-400/70 decoration-2 underline-offset-4 hover:bg-sky-400/20'
+          }`}
+        >
+          {content.slice(mark.start, mark.end)}
+        </mark>,
+      );
+      position = mark.end;
+    }
+    if (position < content.length) segments.push(content.slice(position));
+    return (
+      <p
+        key={chunk.index}
+        data-chunk-index={chunk.index}
+        className="mb-4 whitespace-pre-wrap font-serif tracking-wide"
+      >
+        {segments.length > 0 ? segments : content}
+      </p>
+    );
+  };
 
   return (
     <div
@@ -217,7 +338,7 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-semibold text-neutral-100">一起阅读</h2>
             <p className="mt-0.5 truncate text-xs text-neutral-500">
-              她只依据你们已经读到的内容反应，不会提前剧透。
+              她在书页上留下划线批注，点开才看她的反应；你划的线，她也会回应。
             </p>
           </div>
           <button
@@ -255,7 +376,7 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-neutral-200">{view.book.title}</p>
                 <p className="text-[11px] text-neutral-500">
-                  {view.chunk?.chapter ?? '未分章节'} · 第 {current} / {total} 段
+                  {view.chapter.title ?? '未命名章节'} · 第 {view.progress.chapterCurrent} / {view.progress.chapterTotal} 章
                 </p>
               </div>
               <span className="text-xs tabular-nums text-neutral-400">{view.progress.percent}%</span>
@@ -272,71 +393,51 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                   onKeyUp={captureSelection}
                   className="min-h-0 flex-1 overflow-y-auto px-5 py-6 text-[15px] leading-8 text-neutral-200 sm:px-8"
                 >
-                  {view.chunk ? (
+                  {view.chapter.chunks.length > 0 ? (
                     <>
-                      {view.chunk.chapter && (
-                        <h3 className="mb-5 text-lg font-semibold text-neutral-100">{view.chunk.chapter}</h3>
+                      {view.chapter.title && (
+                        <h3 className="mb-5 text-lg font-semibold text-neutral-100">{view.chapter.title}</h3>
                       )}
-                      <p className="whitespace-pre-wrap font-serif tracking-wide">{view.chunk.content}</p>
+                      {view.chapter.chunks.map((chunk) => renderChunk(chunk))}
                     </>
                   ) : (
                     <p className="text-sm text-neutral-500">这本书还没有可读片段。</p>
                   )}
                 </article>
 
-                {(selectedQuote || noteDraft) && (
+                {noteDraft && (
                   <div className="border-t border-neutral-800 bg-neutral-950/80 px-4 py-3">
-                    {noteDraft ? (
-                      <div className="space-y-2">
-                        <p className="line-clamp-2 border-l-2 border-sky-500 pl-2 text-xs text-neutral-400">{noteDraft.quote}</p>
-                        <textarea
-                          value={noteDraft.note}
-                          onChange={(event) => setNoteDraft({ ...noteDraft, note: event.target.value })}
-                          placeholder="写下你的想法（可选）"
-                          maxLength={1000}
-                          rows={2}
-                          className="w-full resize-none rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-200 outline-none focus:border-sky-500"
-                        />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNoteDraft(null);
-                              setSelectedQuote(null);
-                            }}
-                            className="rounded px-2 py-1 text-xs text-neutral-400 hover:bg-neutral-800"
-                          >
-                            取消
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void saveNote()}
-                            disabled={savingNote}
-                            className="rounded bg-sky-600 px-3 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                          >
-                            {savingNote ? '保存中…' : '保存划线'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2 text-xs text-neutral-400">
-                        <span className="min-w-0 flex-1 truncate">已选择：{selectedQuote}</span>
+                    <div className="space-y-2">
+                      <p className="line-clamp-2 border-l-2 border-sky-500 pl-2 text-xs text-neutral-400">{noteDraft.quote}</p>
+                      <textarea
+                        value={noteDraft.note}
+                        onChange={(event) => setNoteDraft({ ...noteDraft, note: event.target.value })}
+                        placeholder="写下你的想法（可选），Aiko 会回应这条划线"
+                        maxLength={1000}
+                        rows={2}
+                        className="w-full resize-none rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-200 outline-none focus:border-sky-500"
+                      />
+                      <div className="flex justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => setNoteDraft({ quote: selectedQuote ?? '', note: '' })}
-                          className="rounded bg-sky-600 px-2 py-1 text-white hover:bg-sky-500"
+                          onClick={() => {
+                            setNoteDraft(null);
+                            window.getSelection()?.removeAllRanges();
+                          }}
+                          className="rounded px-2 py-1 text-xs text-neutral-400 hover:bg-neutral-800"
                         >
-                          划线
+                          取消
                         </button>
                         <button
                           type="button"
-                          onClick={() => setSelectedQuote(null)}
-                          className="rounded px-2 py-1 text-neutral-400 hover:bg-neutral-800"
+                          onClick={() => void saveNote()}
+                          disabled={savingNote}
+                          className="rounded bg-sky-600 px-3 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
                         >
-                            清除
+                          {savingNote ? '保存中…' : '保存划线'}
                         </button>
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
 
@@ -344,10 +445,10 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                   <button
                     type="button"
                     onClick={() => view && void runViewAction(() => previousReading(view.session.id, agentId))}
-                    disabled={turning || current <= 1}
+                    disabled={turning || view.progress.chapterCurrent <= 1}
                     className="rounded border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
                   >
-                    上一段
+                    上一章
                   </button>
                   <button
                     type="button"
@@ -361,15 +462,13 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                     onClick={() =>
                       view &&
                       void runViewAction(() =>
-                        atEnd
-                          ? finishReading(view.session.id, agentId)
-                          : nextReading(view.session.id, agentId, { timeoutMs: 20_000 }),
+                        atEnd ? finishReading(view.session.id, agentId) : nextReading(view.session.id, agentId),
                       )
                     }
-                    disabled={turning || !view.chunk}
+                    disabled={turning || view.chapter.chunks.length === 0}
                     className="ml-auto rounded bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
                   >
-                    {turning ? '她正在读…' : atEnd ? '标记读完' : '下一段'}
+                    {turning ? '翻页中…' : atEnd ? '标记读完' : '下一章'}
                   </button>
                 </footer>
               </div>
@@ -389,38 +488,71 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                   </div>
                 )}
 
-                <div ref={reactionRef} aria-live="polite" className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
+                <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-neutral-300">她的即时反应</h3>
-                    {!view.reaction && !turning && (
+                    <h3 className="text-xs font-semibold text-neutral-300">Aiko 的批注</h3>
+                    {view.annotationsStatus === 'failed' && (
                       <button
                         type="button"
-                        onClick={() => void runViewAction(() => reactReading(view.session.id, agentId, { timeoutMs: 20_000 }))}
-                        className="text-[11px] text-sky-400 hover:text-sky-300"
+                        onClick={() => void runViewAction(() => retryReadingAnnotations(view.session.id, agentId))}
+                        className="text-[11px] text-amber-400 hover:text-amber-300"
                       >
-                        让她说说这段
+                        重新生成
                       </button>
                     )}
                   </div>
-                  {turning ? (
-                    <p className="text-xs leading-6 text-neutral-500">Aiko 正在读这一段，想想该不该开口…</p>
-                  ) : view.reaction ? (
-                    <p className="whitespace-pre-wrap text-sm leading-6 text-neutral-200">{view.reaction.content}</p>
+                  {view.annotationsStatus === 'pending' ? (
+                    <p className="text-xs leading-6 text-neutral-500">她正在这一章的书页边写下想法…</p>
+                  ) : view.annotations.length === 0 ? (
+                    <p className="text-xs leading-6 text-neutral-500">
+                      {view.annotationsStatus === 'failed'
+                        ? '这一章的批注没有生成出来，可以点右上角重试。'
+                        : '这一章她没有特别想标出的地方。'}
+                    </p>
                   ) : (
-                    <p className="text-xs leading-6 text-neutral-500">这段她先安静读完。遇到关键处，她会自然开口。</p>
+                    <ul className="space-y-2">
+                      {view.annotations.map((annotation) => (
+                        <li key={annotation.id}>
+                          <button
+                            type="button"
+                            onClick={() => focusMark({ kind: 'annotation', id: annotation.id })}
+                            className="w-full rounded border border-neutral-800 bg-neutral-950/60 p-2.5 text-left hover:border-amber-700/60"
+                          >
+                            <p className="border-l-2 border-amber-500 pl-2 text-xs leading-5 text-neutral-300">
+                              {annotation.quote}
+                            </p>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
 
                 <div>
-                  <h3 className="mb-2 text-xs font-semibold text-neutral-400">你们的划线</h3>
+                  <h3 className="mb-2 text-xs font-semibold text-neutral-400">我们的划线</h3>
                   {view.notes.length === 0 ? (
                     <p className="text-xs leading-6 text-neutral-600">选中正文里的句子，就能留下划线或自己的想法。</p>
                   ) : (
                     <ul className="space-y-2">
                       {view.notes.map((note: ReadingNoteDTO) => (
-                        <li key={note.id} className="rounded border border-neutral-800 bg-neutral-900/70 p-2.5">
-                          <p className="border-l-2 border-neutral-600 pl-2 text-xs leading-5 text-neutral-300">{note.quote}</p>
-                          {note.note && <p className="mt-1.5 text-xs leading-5 text-neutral-500">{note.note}</p>}
+                        <li key={note.id}>
+                          <button
+                            type="button"
+                            onClick={() => focusMark({ kind: 'note', id: note.id })}
+                            className="w-full rounded border border-neutral-800 bg-neutral-900/70 p-2.5 text-left hover:border-sky-700/60"
+                          >
+                            <p className="border-l-2 border-sky-500 pl-2 text-xs leading-5 text-neutral-300">{note.quote}</p>
+                            {note.note && <p className="mt-1.5 text-xs leading-5 text-neutral-500">{note.note}</p>}
+                            {note.comment ? (
+                              <p className="mt-2 rounded bg-neutral-950/70 px-2 py-1.5 text-xs leading-5 text-amber-200/90">
+                                Aiko：{note.comment}
+                              </p>
+                            ) : note.commentStatus === 'pending' ? (
+                              <p className="mt-2 text-[11px] text-neutral-500">Aiko 正在想怎么回应…</p>
+                            ) : note.commentStatus === 'failed' ? (
+                              <p className="mt-2 text-[11px] text-neutral-600">她没有想好怎么回应这条划线。</p>
+                            ) : null}
+                          </button>
                         </li>
                       ))}
                     </ul>
@@ -428,7 +560,7 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                 </div>
 
                 <div className="rounded border border-neutral-800 p-3 text-[11px] leading-5 text-neutral-500">
-                  共读中，她也能在聊天里接着聊这本书。她只知道当前段和之前的已读内容；没读到的地方，她会坦白说不知道。
+                  共读中，她也能在聊天里接着聊这本书。她只知道读到的章节；没读到的地方，她会坦白说不知道。
                 </div>
               </aside>
             </div>
@@ -438,7 +570,7 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
             <div className="mb-5 flex flex-wrap items-center gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-neutral-200">书架</h3>
-                <p className="mt-1 text-xs text-neutral-500">放入 TXT 或 EPUB，然后从任意一段开始一起读。</p>
+                <p className="mt-1 text-xs text-neutral-500">放入 TXT 或 EPUB，按章节和她一起读。</p>
               </div>
               <label className="ml-auto cursor-pointer rounded bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500">
                 {uploading ? '上传中…' : '上传书籍'}
@@ -457,7 +589,7 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
               <div className="flex min-h-64 flex-col items-center justify-center rounded-lg border border-dashed border-neutral-800 text-center">
                 <p className="text-sm text-neutral-400">书架还是空的</p>
                 <p className="mt-2 max-w-sm text-xs leading-6 text-neutral-600">
-                  先上传一本书。解析完成后，她会记得你们读到哪，并在关键处给出不剧透的即时反应。
+                  先上传一本书。解析完成后，她会一路陪你读，并在书页上留下不剧透的划线批注。
                 </p>
               </div>
             ) : (
@@ -503,6 +635,41 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
           </div>
         )}
       </section>
+
+      {activePopover && (activeAnnotation || activeNote) && (
+        <div className="fixed inset-0 z-[70]" onClick={() => setActivePopover(null)}>
+          <div
+            className="absolute w-80 space-y-2 rounded-lg border border-neutral-700 bg-neutral-900 p-3 shadow-xl"
+            style={{ top: activePopover.top, left: activePopover.left }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {activeAnnotation ? (
+              <>
+                <p className="border-l-2 border-amber-500 pl-2 text-xs leading-5 text-neutral-400">
+                  {activeAnnotation.quote}
+                </p>
+                <p className="text-sm leading-6 text-neutral-200">{activeAnnotation.content}</p>
+                <p className="text-right text-[11px] text-neutral-600">Aiko 的批注</p>
+              </>
+            ) : activeNote ? (
+              <>
+                <p className="border-l-2 border-sky-500 pl-2 text-xs leading-5 text-neutral-400">{activeNote.quote}</p>
+                {activeNote.note && <p className="text-sm leading-6 text-neutral-200">{activeNote.note}</p>}
+                {activeNote.comment ? (
+                  <p className="rounded bg-neutral-950/80 px-2 py-1.5 text-xs leading-5 text-amber-200/90">
+                    Aiko：{activeNote.comment}
+                  </p>
+                ) : activeNote.commentStatus === 'pending' ? (
+                  <p className="text-[11px] text-neutral-500">Aiko 正在想怎么回应…</p>
+                ) : activeNote.commentStatus === 'failed' ? (
+                  <p className="text-[11px] text-neutral-600">她没有想好怎么回应这条划线。</p>
+                ) : null}
+                <p className="text-right text-[11px] text-neutral-600">你的划线</p>
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

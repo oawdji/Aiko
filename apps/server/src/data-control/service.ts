@@ -79,6 +79,9 @@ export function exportAllData(handle: DbHandle): Record<string, unknown> {
     readingSessions: selectOptionalTable(handle, 'reading_sessions'),
     readingNotes: selectOptionalTable(handle, 'reading_notes'),
     readingReactions: selectOptionalTable(handle, 'reading_reactions'),
+    bookAnnotations: selectOptionalTable(handle, 'book_annotations'),
+    readingChapterRuns: selectOptionalTable(handle, 'reading_chapter_runs'),
+    readingNoteComments: selectOptionalTable(handle, 'reading_note_comments'),
   };
 }
 
@@ -132,6 +135,9 @@ export async function deleteAllData(handle: DbHandle): Promise<DeleteDataResult>
 
   handle.sqlite.transaction(() => {
     for (const table of [
+      'reading_note_comments',
+      'book_annotations',
+      'reading_chapter_runs',
       'reading_reactions',
       'reading_notes',
       'reading_sessions',

@@ -35,10 +35,17 @@ const view = {
     updatedAt: '2026-11-20T00:00:00.000Z',
   },
   book,
-  chunk: { index: 0, chapter: '第一章', content: '已读内容' },
+  chapter: {
+    key: 'chapter:第一章',
+    title: '第一章',
+    startChunk: 0,
+    endChunk: 0,
+    chunks: [{ index: 0, chapter: '第一章', content: '已读内容' }],
+  },
+  annotations: [],
+  annotationsStatus: 'ready',
   notes: [],
-  reaction: null,
-  progress: { current: 1, total: 3, percent: 33 },
+  progress: { current: 1, total: 3, percent: 33, chapterCurrent: 1, chapterTotal: 1 },
 };
 
 function jsonResponse(body: unknown, status = 200) {

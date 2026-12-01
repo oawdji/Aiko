@@ -28,6 +28,9 @@ let readingContributor: {
 };
 const llmPrompts: Array<{ system: string; prompt: string }> = [];
 const removedCollections: string[] = [];
+const NOTE_COMMENT = '这条划线让我也停了一下。';
+let annotationLlmAvailable = true;
+let annotationLlmEmpty = false;
 let vectorIndexGate: Promise<void> | null = null;
 let onVectorIndexStarted: (() => void) | null = null;
 
@@ -41,6 +44,23 @@ function createRegistry() {
       return items.get(id);
     },
   };
+}
+
+function fakeComplete(input: { system: string; prompt: string }): string {
+  llmPrompts.push(input);
+  if (input.system.includes('划线批注')) {
+    if (!annotationLlmAvailable) throw new Error('annotation llm down');
+    if (annotationLlmEmpty) return '';
+    const match = input.prompt.match(/\[第 (\d+) 段\]\n([^\n]+)/);
+    if (!match) return JSON.stringify({ annotations: [] });
+    const chunk = Number(match[1]);
+    const line = match[2]?.trim() ?? '';
+    if (line.length < 4) return JSON.stringify({ annotations: [] });
+    return JSON.stringify({
+      annotations: [{ chunk, quote: line.slice(0, Math.min(8, line.length)), reaction: '这一处让我停了一下。' }],
+    });
+  }
+  return NOTE_COMMENT;
 }
 
 beforeAll(async () => {
@@ -75,10 +95,7 @@ beforeAll(async () => {
       }),
     },
     llm: {
-      complete: async (input: { system: string; prompt: string }) => {
-        llmPrompts.push(input);
-        return JSON.stringify({ shouldReact: true, reaction: '这一刻很安静，我也有点舍不得翻页。' });
-      },
+      complete: async (input: { system: string; prompt: string }) => fakeComplete(input),
     },
     createRouter: () => new Hono(),
     mount: (prefix: string, sub: Hono) => app.route(prefix, sub),
@@ -116,6 +133,21 @@ async function uploadBook(markers: string[]): Promise<string> {
   return bookId;
 }
 
+type ReadingView = {
+  session: { id: string; chunkCursor: number };
+  chapter: { key: string; title: string | null; chunks: Array<{ index: number; content: string }> };
+  annotations: Array<{ id: string; quote: string; content: string; chunkIndex: number }>;
+  annotationsStatus: 'pending' | 'ready' | 'failed';
+  notes: Array<{ id: string; quote: string; note: string | null; comment: string | null; commentStatus: string | null }>;
+  progress: {
+    current: number;
+    total: number;
+    percent: number;
+    chapterCurrent: number;
+    chapterTotal: number;
+  };
+};
+
 async function startReading(bookId: string) {
   const response = await app.request('/api/reading/sessions', {
     method: 'POST',
@@ -123,14 +155,35 @@ async function startReading(bookId: string) {
     body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, bookId }),
   });
   expect(response.status).toBe(201);
-  return (await response.json()) as {
-    created: boolean;
-    view: {
-      session: { id: string; chunkCursor: number };
-      chunk: { index: number; content: string } | null;
-      progress: { current: number; total: number; percent: number };
-    };
-  };
+  return (await response.json()) as { created: boolean; view: ReadingView };
+}
+
+async function fetchView(sessionId: string): Promise<ReadingView> {
+  const response = await app.request(`/api/reading/sessions/${sessionId}?agentId=${DEFAULT_AGENT_ID}`);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { view: ReadingView }).view;
+}
+
+async function waitForAnnotations(sessionId: string): Promise<ReadingView> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const view = await fetchView(sessionId);
+    if (view.annotationsStatus === 'ready') return view;
+    if (view.annotationsStatus === 'failed') throw new Error('annotations failed');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('annotations did not become ready');
+}
+
+async function waitForNoteComment(sessionId: string, noteId: string): Promise<ReadingView['notes'][number] | null> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const response = await app.request(`/api/reading/sessions/${sessionId}/notes?agentId=${DEFAULT_AGENT_ID}`);
+    const notes = ((await response.json()) as { notes: ReadingView['notes'] }).notes;
+    const note = notes.find((item) => item.id === noteId);
+    if (note?.commentStatus === 'ready') return note;
+    if (note?.commentStatus === 'failed') return note;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return null;
 }
 
 function readingPrompt() {
@@ -147,54 +200,59 @@ function readingPrompt() {
 }
 
 describe('aiko-bookshelf 共读', () => {
-  it('创建会话、恢复进度，并且未读片段不会进入聊天上下文', async () => {
+  it('按章返回正文，进入章节后生成划线批注，未读章节不会进入聊天上下文', async () => {
     const markers = ['已读开头标记', '当前片段标记', '未来剧透标记'];
     const bookId = await uploadBook(markers);
     const started = await startReading(bookId);
     expect(started.view.session.chunkCursor).toBe(0);
-    expect(started.view.progress).toEqual({ current: 1, total: 3, percent: 33 });
+    expect(started.view.progress).toMatchObject({ current: 1, total: 3, percent: 33, chapterCurrent: 1, chapterTotal: 3 });
+    expect(started.view.chapter.title).toBe('第一章');
+    expect(started.view.chapter.chunks).toHaveLength(1);
 
     const resumed = await app.request(`/api/reading/sessions/active?agentId=${DEFAULT_AGENT_ID}&bookId=${bookId}`);
     expect(resumed.status).toBe(200);
     const resumedBody = (await resumed.json()) as { view: { session: { id: string } } };
     expect(resumedBody.view.session.id).toBe(started.view.session.id);
 
+    const ready = await waitForAnnotations(started.view.session.id);
+    expect(ready.annotations).toHaveLength(1);
+    expect(ready.annotations[0]?.chunkIndex).toBe(0);
+    expect(ready.annotations[0]?.quote).toContain('已读开头标记');
+    expect(ready.annotations[0]?.content).toBe('这一处让我停了一下。');
+
     const prompt = readingPrompt();
     expect(prompt).toContain('已读开头标记');
     expect(prompt).toContain('严格剧透边界');
+    expect(prompt).toContain('这一处让我停了一下');
     expect(prompt).not.toContain('当前片段标记');
     expect(prompt).not.toContain('未来剧透标记');
   });
 
-  it('翻页生成关键段反应，AI 输入不包含后续片段', async () => {
+  it('翻到下一章后生成该章批注，AI 输入不包含后续章节', async () => {
     const markers = ['第一段标记', '第二段关键标记', '第三段未来标记'];
     const bookId = await uploadBook(markers);
     const started = await startReading(bookId);
-    const before = llmPrompts.length;
     const response = await app.request(`/api/reading/sessions/${started.view.session.id}/next?agentId=${DEFAULT_AGENT_ID}`, {
       method: 'POST',
     });
     expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      view: {
-        session: { chunkCursor: number };
-        chunk: { index: number; content: string };
-        reaction: { content: string; chunkIndex: number } | null;
-        progress: { current: number; total: number; percent: number };
-      };
-    };
+    const body = (await response.json()) as { view: ReadingView };
     expect(body.view.session.chunkCursor).toBe(1);
-    expect(body.view.chunk.content).toContain('第二段关键标记');
-    expect(body.view.reaction?.chunkIndex).toBe(1);
-    expect(body.view.reaction?.content).toContain('舍不得翻页');
-    expect(body.view.progress.percent).toBe(67);
-    expect(llmPrompts.length).toBe(before + 1);
-    expect(llmPrompts.at(-1)?.prompt).toContain('第二段关键标记');
-    expect(llmPrompts.at(-1)?.prompt).not.toContain('第三段未来标记');
+    expect(body.view.chapter.title).toBe('第二章');
+    expect(body.view.chapter.chunks[0]?.content).toContain('第二段关键标记');
+    expect(body.view.progress).toMatchObject({ current: 2, total: 3, percent: 67, chapterCurrent: 2, chapterTotal: 3 });
+
+    const ready = await waitForAnnotations(started.view.session.id);
+    expect(ready.annotations[0]?.quote).toContain('第二段关键标记');
+    const annotationPrompt = llmPrompts.find(
+      (item) => item.system.includes('划线批注') && item.prompt.includes('第二段关键标记'),
+    );
+    expect(annotationPrompt).toBeDefined();
+    expect(annotationPrompt!.prompt).not.toContain('第三段未来标记');
 
     const prompt = readingPrompt();
     expect(prompt).toContain('第二段关键标记');
-    expect(prompt).toContain('舍不得翻页');
+    expect(prompt).toContain('这一处让我停了一下');
     expect(prompt).not.toContain('第三段未来标记');
   });
 
@@ -244,7 +302,7 @@ describe('aiko-bookshelf 共读', () => {
     }
   });
 
-  it('保存划线、回到上一段，并在删除书籍时清理 FTS', async () => {
+  it('保存划线后 Aiko 自动评论，跨章前进/后退，并在删除书籍时清理 FTS', async () => {
     const bookId = await uploadBook(['可划线片段', '后一段内容']);
     const started = await startReading(bookId);
     const sessionId = started.view.session.id;
@@ -259,15 +317,23 @@ describe('aiko-bookshelf 共读', () => {
       }),
     });
     expect(noteResponse.status).toBe(201);
-    const notes = (await (await app.request(`/api/reading/sessions/${sessionId}/notes?agentId=${DEFAULT_AGENT_ID}`)).json()) as {
-      notes: Array<{ quote: string; note: string }>;
-    };
-    expect(notes.notes[0]).toMatchObject({ quote: '可划线片段', note: '这里让我想到上次聊天。' });
+    const created = (await noteResponse.json()) as { note: ReadingView['notes'][number] };
+    expect(created.note).toMatchObject({
+      quote: '可划线片段',
+      note: '这里让我想到上次聊天。',
+      comment: null,
+      commentStatus: 'pending',
+    });
+    const commented = await waitForNoteComment(sessionId, created.note.id);
+    expect(commented).toMatchObject({ commentStatus: 'ready', comment: NOTE_COMMENT });
 
-    await app.request(`/api/reading/sessions/${sessionId}/next?agentId=${DEFAULT_AGENT_ID}`, { method: 'POST' });
+    const next = await app.request(`/api/reading/sessions/${sessionId}/next?agentId=${DEFAULT_AGENT_ID}`, { method: 'POST' });
+    const nextBody = (await next.json()) as { view: ReadingView };
+    expect(nextBody.view.chapter.title).toBe('第二章');
     const previous = await app.request(`/api/reading/sessions/${sessionId}/previous?agentId=${DEFAULT_AGENT_ID}`, { method: 'POST' });
-    const previousBody = (await previous.json()) as { view: { session: { chunkCursor: number } } };
+    const previousBody = (await previous.json()) as { view: ReadingView };
     expect(previousBody.view.session.chunkCursor).toBe(0);
+    expect(previousBody.view.chapter.title).toBe('第一章');
 
     const ftsBefore = handle.sqlite.prepare('SELECT COUNT(*) AS n FROM book_chunks_fts WHERE book_id = ?').get(bookId) as { n: number };
     expect(ftsBefore.n).toBe(2);
@@ -275,5 +341,56 @@ describe('aiko-bookshelf 共读', () => {
     expect(deleted.status).toBe(200);
     const ftsAfter = handle.sqlite.prepare('SELECT COUNT(*) AS n FROM book_chunks_fts WHERE book_id = ?').get(bookId) as { n: number };
     expect(ftsAfter.n).toBe(0);
+  });
+
+  it('批注生成失败时保持 failed，可手动重试', async () => {
+    const bookId = await uploadBook(['失败标记']);
+    const started = await startReading(bookId);
+    annotationLlmAvailable = false;
+    try {
+      let view = await fetchView(started.view.session.id);
+      for (let attempt = 0; attempt < 100 && view.annotationsStatus === 'pending'; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        view = await fetchView(started.view.session.id);
+      }
+      expect(view.annotationsStatus).toBe('failed');
+
+      // 重新开始生成（重试接口把 failed 重置为 pending 后再生成）
+      annotationLlmAvailable = true;
+      const retry = await app.request(
+        `/api/reading/sessions/${started.view.session.id}/annotations/retry?agentId=${DEFAULT_AGENT_ID}`,
+        { method: 'POST' },
+      );
+      expect(retry.status).toBe(200);
+      const ready = await waitForAnnotations(started.view.session.id);
+      expect(ready.annotations.length).toBeGreaterThan(0);
+    } finally {
+      annotationLlmAvailable = true;
+    }
+  });
+
+  it('批注 LLM 返回空响应（如推理模型截断）时标记 failed，可重试', async () => {
+    const bookId = await uploadBook(['空响应标记']);
+    const started = await startReading(bookId);
+    annotationLlmEmpty = true;
+    try {
+      let view = await fetchView(started.view.session.id);
+      for (let attempt = 0; attempt < 100 && view.annotationsStatus === 'pending'; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        view = await fetchView(started.view.session.id);
+      }
+      expect(view.annotationsStatus).toBe('failed');
+
+      annotationLlmEmpty = false;
+      const retry = await app.request(
+        `/api/reading/sessions/${started.view.session.id}/annotations/retry?agentId=${DEFAULT_AGENT_ID}`,
+        { method: 'POST' },
+      );
+      expect(retry.status).toBe(200);
+      const ready = await waitForAnnotations(started.view.session.id);
+      expect(ready.annotations.length).toBeGreaterThan(0);
+    } finally {
+      annotationLlmEmpty = false;
+    }
   });
 });

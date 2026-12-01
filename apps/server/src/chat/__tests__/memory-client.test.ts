@@ -38,6 +38,16 @@ describe('createPythonMemoryClient 状态回调（透明降级）', () => {
     // disabled 短路路径不触发回调
     expect(results).toEqual([[false, 'python not found']]);
   });
+
+  it('Python 可执行文件不存在 → 降级返回空，不把 stdin EPIPE 抛成未处理错误', async () => {
+    const client = createPythonMemoryClient({
+      pythonExe: 'no-such-python-for-aiko-test',
+      cliPath: 'no-such-cli.py',
+    });
+    await expect(client.search('q', 5)).resolves.toEqual([]);
+    // 给子进程 stdin 的异步 error 事件一个冒泡窗口
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
 });
 
 describe('getSharedMemoryClient 共享单例', () => {

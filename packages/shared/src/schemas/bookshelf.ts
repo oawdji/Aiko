@@ -34,6 +34,9 @@ export const ReadingSessionDTOSchema = z.object({
   updatedAt: z.string(),
 });
 
+export const ReadingCommentStatusSchema = z.enum(['pending', 'ready', 'failed']);
+export const ReadingAnnotationStatusSchema = z.enum(['pending', 'ready', 'failed']);
+
 export const ReadingNoteDTOSchema = z.object({
   id: z.string(),
   agentId: z.string(),
@@ -43,31 +46,46 @@ export const ReadingNoteDTOSchema = z.object({
   quote: z.string(),
   note: z.string().nullable(),
   author: ReadingNoteAuthorSchema,
+  comment: z.string().nullable(),
+  commentStatus: ReadingCommentStatusSchema.nullable(),
   createdAt: z.string(),
 });
 
-export const ReadingReactionDTOSchema = z.object({
+export const ReadingAnnotationDTOSchema = z.object({
   id: z.string(),
-  sessionId: z.string(),
   bookId: z.string(),
+  sessionId: z.string(),
   chunkIndex: z.number().int().nonnegative(),
+  startOffset: z.number().int().nonnegative(),
+  endOffset: z.number().int().nonnegative(),
+  quote: z.string(),
   content: z.string(),
-  trigger: z.string(),
   createdAt: z.string(),
+});
+
+export const ReadingChapterDTOSchema = z.object({
+  key: z.string(),
+  title: z.string().nullable(),
+  startChunk: z.number().int().nonnegative(),
+  endChunk: z.number().int().nonnegative(),
+  chunks: z.array(BookChunkDTOSchema),
 });
 
 export const ReadingProgressSchema = z.object({
   current: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
   percent: z.number().int().min(0).max(100),
+  chapterCurrent: z.number().int().nonnegative(),
+  chapterTotal: z.number().int().nonnegative(),
 });
 
 export const ReadingViewDTOSchema = z.object({
   session: ReadingSessionDTOSchema,
   book: BookDTOSchema,
-  chunk: BookChunkDTOSchema.nullable(),
+  chapter: ReadingChapterDTOSchema,
+  annotations: z.array(ReadingAnnotationDTOSchema),
+  annotationsStatus: ReadingAnnotationStatusSchema,
   notes: z.array(ReadingNoteDTOSchema),
-  reaction: ReadingReactionDTOSchema.nullable(),
   progress: ReadingProgressSchema,
 });
 
@@ -99,6 +117,9 @@ export type BookDTO = z.infer<typeof BookDTOSchema>;
 export type BookChunkDTO = z.infer<typeof BookChunkDTOSchema>;
 export type ReadingSessionDTO = z.infer<typeof ReadingSessionDTOSchema>;
 export type ReadingNoteDTO = z.infer<typeof ReadingNoteDTOSchema>;
-export type ReadingReactionDTO = z.infer<typeof ReadingReactionDTOSchema>;
+export type ReadingAnnotationDTO = z.infer<typeof ReadingAnnotationDTOSchema>;
+export type ReadingChapterDTO = z.infer<typeof ReadingChapterDTOSchema>;
+export type ReadingCommentStatus = z.infer<typeof ReadingCommentStatusSchema>;
+export type ReadingAnnotationStatus = z.infer<typeof ReadingAnnotationStatusSchema>;
 export type ReadingViewDTO = z.infer<typeof ReadingViewDTOSchema>;
 export type ReadingNoteInput = z.infer<typeof ReadingNoteInputSchema>;

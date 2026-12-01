@@ -67,6 +67,8 @@ function runCli(cliPath: string, pythonExe: string, request: unknown, timeoutMs:
         reject(new Error(`invalid cli output (exit ${code})`));
       }
     });
+    // 子进程启动失败(如 Python 不存在)时 stdin 会异步抛 EPIPE/EOF，不吞掉会击穿进程。
+    child.stdin.on('error', () => {});
     child.stdin.write(JSON.stringify(request));
     child.stdin.end();
   });

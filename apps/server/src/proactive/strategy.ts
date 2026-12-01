@@ -130,7 +130,6 @@ export function pickStrategy(
 ): StrategyPick | null {
   const disabled = new Set(getDisabledPluginIds(handle));
   const dims = getDimensionState(handle, agentId);
-  console.log('[dbg-pick] dims:', JSON.stringify(dims));
   const meets = (p: { requires?: ProactiveStrategyPlugin['requires'] }): boolean => {
     if (!p.requires) return true;
     for (const [key, min] of Object.entries(p.requires)) {
