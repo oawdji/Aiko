@@ -1,6 +1,6 @@
-import { desc, eq, sql } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import type { DbHandle } from '../db/client';
-import { messages } from '../db/schema';
+import { messages, relationshipDimensions } from '../db/schema';
 import {
   applyEventEffects,
   setImpression,
@@ -8,6 +8,7 @@ import {
   type DimensionRow,
 } from './dimensions';
 import { publishEvent } from '../plugins/event-bus';
+import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 
 /**
  * 关系自省（Phase：多元关系）：
@@ -122,7 +123,7 @@ function parseClassification(raw: string): { events: RelationshipEvent[]; impres
 export type EvaluateResult = {
   ran: boolean;
   events: RelationshipEvent[];
-  skipped?: 'below-threshold' | 'llm-failed';
+  skipped?: 'below-threshold' | 'llm-failed' | 'data-reset';
 };
 
 /**
@@ -136,6 +137,7 @@ export async function maybeEvaluateRelationship(
   now: string,
   complete?: DiaryCompleteFnLike,
 ): Promise<EvaluateResult> {
+  const generation = getDataGeneration(handle);
   const dims = getDimensionState(handle, agentId);
   const turns = totalUserTurns(handle, agentId);
   if (turns - dims.evalMessageCount < EVAL_THRESHOLD) {
@@ -155,18 +157,20 @@ export async function maybeEvaluateRelationship(
   }
 
   const { events, impression } = parseClassification(raw);
-  const row: DimensionRow = applyEventEffects(handle, agentId, events, now);
-  const finalRow = { ...row };
-  if (impression) {
-    setImpression(handle, agentId, impression, now);
-    finalRow.impression = impression;
+  const finalRow = handle.sqlite.transaction((): DimensionRow | null => {
+    if (!isDataGenerationCurrent(handle, generation)) return null;
+    const row = applyEventEffects(handle, agentId, events, now);
+    if (impression) setImpression(handle, agentId, impression, now);
+    handle.db
+      .update(relationshipDimensions)
+      .set({ evalMessageCount: turns, updatedAt: now })
+      .where(sql`${relationshipDimensions.agentId} = ${agentId}`)
+      .run();
+    return impression ? { ...row, impression } : row;
+  })();
+  if (!finalRow) {
+    return { ran: false, events: [], skipped: 'data-reset' };
   }
-  // 节流计数推进到当前值
-  handle.db
-    .update((await import('../db/schema')).relationshipDimensions)
-    .set({ evalMessageCount: turns, updatedAt: now })
-    .where(eq((await import('../db/schema')).relationshipDimensions.agentId, agentId))
-    .run();
 
   void publishEvent('relationship_updated', {
     agentId,
@@ -182,5 +186,3 @@ export async function maybeEvaluateRelationship(
 
   return { ran: true, events };
 }
-
-void eq;

@@ -45,6 +45,7 @@ import { maybeTriggerSummary, reconsolidateHits, runSummaryTask } from '../memor
 import { isDebugModeEnabled } from '../settings/service';
 import { promptSnapshots } from '../db/schema';
 import type { CompleteFn } from '../extraction/types';
+import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 
 export type { MemoryClient };
 
@@ -111,6 +112,8 @@ export type ChatPipelineResult = {
   memoryExtraction?: Promise<number>;
   /** 重新生成成功后才标记为 SUPERSEDED 的旧回复。 */
   supersededMessageId?: string;
+  /** 发起本轮对话时的数据代次；全量删除后流结束不得再写库。 */
+  dataGeneration: number;
 };
 
 /** LLM 结果抽象：真实 streamText 与测试 fake 都满足此形状。 */
@@ -336,9 +339,15 @@ function writeAssistantMessage(
     errorCode: string | null;
     supersededMessageId?: string;
   },
-): string {
+): string | null {
   const messageId = `msg_${randomUUID()}`;
-  handle.sqlite.transaction(() => {
+  return handle.sqlite.transaction((): string | null => {
+    const conversationExists = handle.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.id, params.conversationId))
+      .get();
+    if (!conversationExists) return null;
     handle.db
       .insert(messages)
       .values({
@@ -363,8 +372,8 @@ function writeAssistantMessage(
         .where(eq(messages.id, params.supersededMessageId))
         .run();
     }
+    return messageId;
   })();
-  return messageId;
 }
 
 /**
@@ -418,6 +427,7 @@ export async function runChatPipeline(
   const persisted = existing
     ? { messageId: existing.userMessageId, conversationId: body.conversationId, agentId: existing.agentId }
     : persistUserMessage(handle, body, now);
+  const dataGeneration = getDataGeneration(handle);
   if (!existing) {
     void publishEvent('message_created', {
       conversationId: persisted.conversationId,
@@ -444,7 +454,7 @@ export async function runChatPipeline(
     try {
       const extractor = emotionExtractor ?? getDefaultEmotionExtractor(handle);
       const raw = await extractor(body.message, recent);
-      if (raw) {
+      if (raw && isDataGenerationCurrent(handle, dataGeneration)) {
         const extraction = buildExtraction(raw.tag as EmotionTag, raw.intensity, raw.reason);
         stateEvent = applyStateEvent(handle, {
           agentId: persisted.agentId,
@@ -555,6 +565,7 @@ export async function runChatPipeline(
   // 再巩固入口：命中即刷新 last_accessed_at（S4 formalize；随抽取 promise 一起被测试等待）
   const memoryAccess = Promise.resolve().then(async () => {
     if (existing) return undefined; // 重新生成不改变记忆命中统计与摘要触发
+    if (!isDataGenerationCurrent(handle, dataGeneration)) return undefined;
     updateLastAccessed(handle, memoryHits.map((m) => m.id), now);
     reconsolidateHits(handle, memoryHits.map((m) => m.id), now);
     const summary = maybeTriggerSummary(handle, persisted.conversationId, persisted.agentId, now);
@@ -607,13 +618,15 @@ export async function runChatPipeline(
     const factory = llmFactory ?? createDefaultLlmStreamFactory(handle);
     llm = factory(prompt);
   } catch (error) {
-    writeAssistantMessage(handle, {
-      conversationId: persisted.conversationId,
-      agentId: persisted.agentId,
-      now: new Date().toISOString(),
-      content: '',
-      errorCode: 'LLM_REQUEST_FAILED',
-    });
+    if (isDataGenerationCurrent(handle, dataGeneration)) {
+      writeAssistantMessage(handle, {
+        conversationId: persisted.conversationId,
+        agentId: persisted.agentId,
+        now: new Date().toISOString(),
+        content: '',
+        errorCode: 'LLM_REQUEST_FAILED',
+      });
+    }
     throw error instanceof LlmRequestFailedError
       ? error
       : new LlmRequestFailedError();
@@ -629,6 +642,7 @@ export async function runChatPipeline(
     stateEvent,
     memoryExtraction,
     supersededMessageId: existing?.supersededMessageId,
+    dataGeneration,
   };
 }
 
@@ -641,7 +655,7 @@ export function createChatResponse(
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       // 流开头补发状态事件（事件已在 runChatPipeline 落库）
-      if (pipeline.stateEvent) {
+      if (pipeline.stateEvent && isDataGenerationCurrent(handle, pipeline.dataGeneration)) {
         const e = pipeline.stateEvent;
         writer.write({
           type: 'data-agent-state-event',
@@ -672,6 +686,7 @@ export function createChatResponse(
 
         // text 承诺是权威全文;中途失败(拒绝)时走 failed 分支
         const content = await pipeline.llm.text;
+        if (!isDataGenerationCurrent(handle, pipeline.dataGeneration)) return;
 
         const assistantMessageId = writeAssistantMessage(handle, {
           conversationId: pipeline.conversationId,
@@ -681,6 +696,7 @@ export function createChatResponse(
           errorCode: null,
           supersededMessageId: pipeline.supersededMessageId,
         });
+        if (!assistantMessageId) return;
         void publishEvent('response_completed', {
           conversationId: pipeline.conversationId,
           agentId: pipeline.agentId,
@@ -689,7 +705,7 @@ export function createChatResponse(
         });
 
         // T7:本轮对话(用户+助手)写入长期记忆;失败不影响响应流。
-        if (pipeline.memory) {
+        if (pipeline.memory && isDataGenerationCurrent(handle, pipeline.dataGeneration)) {
           try {
             await pipeline.memory.indexDialogue([
               { role: 'user', content: pipeline.userMessage },
@@ -704,13 +720,15 @@ export function createChatResponse(
           type: 'error',
           errorText: 'LLM request failed. Please check your settings or retry.',
         });
-        writeAssistantMessage(handle, {
-          conversationId: pipeline.conversationId,
-          agentId: pipeline.agentId,
-          now: new Date().toISOString(),
-          content: '',
-          errorCode: 'LLM_REQUEST_FAILED',
-        });
+        if (isDataGenerationCurrent(handle, pipeline.dataGeneration)) {
+          writeAssistantMessage(handle, {
+            conversationId: pipeline.conversationId,
+            agentId: pipeline.agentId,
+            now: new Date().toISOString(),
+            content: '',
+            errorCode: 'LLM_REQUEST_FAILED',
+          });
+        }
       }
     },
   });

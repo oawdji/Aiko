@@ -27,6 +27,9 @@ let readingContributor: {
   }): string | null;
 };
 const llmPrompts: Array<{ system: string; prompt: string }> = [];
+const removedCollections: string[] = [];
+let vectorIndexGate: Promise<void> | null = null;
+let onVectorIndexStarted: (() => void) | null = null;
 
 function createRegistry() {
   const items = new Map<string, unknown>();
@@ -58,10 +61,15 @@ beforeAll(async () => {
     persistence: { getDisabledPluginIds: () => [], setPluginEnabled: () => {} },
     memory: {
       getSharedMemoryClient: () => ({
-        indexItems: async () => {},
+        indexItems: async () => {
+          onVectorIndexStarted?.();
+          if (vectorIndexGate) await vectorIndexGate;
+        },
         search: async () => [],
         searchIn: async () => [],
-        removeCollection: async () => {},
+        removeCollection: async (collection: string) => {
+          removedCollections.push(collection);
+        },
         clearVectors: async () => {},
         indexDialogue: async () => {},
       }),
@@ -201,6 +209,39 @@ describe('aiko-bookshelf 共读', () => {
     expect(chunks.chunks).toHaveLength(3);
     expect(chunks.chunks[1]?.content).toBe('这是很短的第二章。');
     expect(chunks.chunks[2]?.content).not.toContain('这是很短的第二章。');
+  });
+
+  it('索引请求期间删除书籍，迟到的向量写入会被清理', async () => {
+    let releaseIndex!: () => void;
+    vectorIndexGate = new Promise<void>((resolve) => {
+      releaseIndex = resolve;
+    });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    onVectorIndexStarted = markStarted;
+    try {
+      const bookId = await uploadText(`删除竞态正文${'文'.repeat(1200)}`, '删除竞态.txt');
+      await started;
+
+      const deleted = await app.request(`/api/books/${bookId}?agentId=${DEFAULT_AGENT_ID}`, {
+        method: 'DELETE',
+      });
+      expect(deleted.status).toBe(200);
+
+      removedCollections.length = 0;
+      releaseIndex();
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        if (removedCollections.includes(`book:${bookId}`)) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(removedCollections).toContain(`book:${bookId}`);
+    } finally {
+      releaseIndex();
+      vectorIndexGate = null;
+      onVectorIndexStarted = null;
+    }
   });
 
   it('保存划线、回到上一段，并在删除书籍时清理 FTS', async () => {

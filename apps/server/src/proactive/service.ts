@@ -19,6 +19,7 @@ import {
 } from './prompts';
 import { shouldProactive } from './policy';
 import { pickStrategy } from './strategy';
+import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 import {
   countProactive24h,
   getLastProactiveAtMs,
@@ -56,6 +57,7 @@ export async function evaluateProactive(
   input: ProactiveEvaluateInput,
   complete: PersonaCompleteFn = createDefaultPersonaComplete(handle),
 ): Promise<ProactiveEvaluateResponse> {
+  const generation = getDataGeneration(handle);
   const config = loadProactiveConfig(handle);
   const nowMs = Date.parse(input.now);
 
@@ -119,7 +121,19 @@ export async function evaluateProactive(
   }
 
   const messageId = `msg_${randomUUID()}`;
-  handle.sqlite.transaction(() => {
+  const inserted = handle.sqlite.transaction(() => {
+    if (!isDataGenerationCurrent(handle, generation)) return false;
+    const stillThere = handle.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.id, input.conversationId),
+          eq(conversations.agentId, input.agentId),
+        ),
+      )
+      .get();
+    if (!stillThere) return false;
     handle.db
       .insert(messages)
       .values({
@@ -151,7 +165,11 @@ export async function evaluateProactive(
       evidenceText: pick.evidence,
       createdAt: input.now,
     });
+    return true;
   })();
+  if (!inserted) {
+    return { send: false, reason: 'data_reset', message: null };
+  }
 
   return {
     send: true,

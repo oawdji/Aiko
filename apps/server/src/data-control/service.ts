@@ -18,7 +18,7 @@ import {
   stateEvents,
 } from '../db/schema';
 import { getSharedMemoryClient } from '../chat/memory-client';
-
+import { bumpDataGeneration } from './generation';
 
 function tableExists(handle: DbHandle, table: string): boolean {
   return !!handle.sqlite
@@ -112,6 +112,8 @@ export type DeleteDataResult = {
 
 /** 清空用户数据；保留人格锚点和非敏感设置，API Key 必须清除。 */
 export async function deleteAllData(handle: DbHandle): Promise<DeleteDataResult> {
+  bumpDataGeneration(handle);
+
   const countsBefore = {
     messages: countTable(handle, 'messages'),
     conversations: countTable(handle, 'conversations'),

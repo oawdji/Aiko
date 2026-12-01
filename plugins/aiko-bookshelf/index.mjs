@@ -293,6 +293,10 @@ export function install(api) {
     })(chunks);
   }
 
+  function bookExists(bookId) {
+    return !!sqlite.prepare('SELECT 1 FROM books WHERE id = ?').get(bookId);
+  }
+
   async function indexVectors(bookId, chunks) {
     const client = api.memory.getSharedMemoryClient();
     if (typeof client.indexItems !== 'function') return;
@@ -300,6 +304,10 @@ export function install(api) {
       `book:${bookId}`,
       chunks.map((chunk) => ({ id: `${bookId}:${chunk.index}`, text: chunk.content })),
     );
+    // 索引请求期间书籍可能被删除/全量清空：回查后清理迟到的向量写入。
+    if (!bookExists(bookId) && typeof client.removeCollection === 'function') {
+      await client.removeCollection(`book:${bookId}`).catch(() => {});
+    }
   }
 
   function setBookStatus(bookId, status, totalChunks) {
@@ -314,6 +322,7 @@ export function install(api) {
       const chapters = format === 'epub' ? parseEpub(buffer) : parseTxt(buffer);
       const chunks = chunkChapters(chapters);
       if (chunks.length === 0) throw new Error('book has no readable text');
+      if (!bookExists(bookId)) return;
       insertChunks(bookId, chunks);
       setBookStatus(bookId, 'ready', chunks.length);
       await indexVectors(bookId, chunks).catch(() => {});

@@ -10,6 +10,7 @@ import { diaryEntries, messages, stateEvents } from '../db/schema';
 import { resolveEffectiveLlmSettings } from '../settings/service';
 import { getChatModel } from '../llm/provider';
 import { publishEvent } from '../plugins/event-bus';
+import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 
 /**
  * 日记（虚拟人内心生活，Phase 1）：
@@ -142,7 +143,7 @@ export function createDefaultDiaryComplete(handle: DbHandle): DiaryCompleteFn {
 export type EnsureDiaryResult = {
   created: boolean;
   diaryId: string | null;
-  reason: 'already-exists' | 'no-messages' | 'generated' | 'llm-failed';
+  reason: 'already-exists' | 'no-messages' | 'generated' | 'llm-failed' | 'data-reset';
 };
 
 /**
@@ -156,6 +157,7 @@ export async function ensureDiaryForDate(
   now: string,
   deps: DiaryGenerateDeps = {},
 ): Promise<EnsureDiaryResult> {
+  const generation = getDataGeneration(handle);
   if (hasDiaryForDate(handle, agentId, date)) {
     return { created: false, diaryId: null, reason: 'already-exists' };
   }
@@ -186,22 +188,31 @@ export async function ensureDiaryForDate(
   }
 
   const id = `diary_${randomUUID()}`;
-  handle.db
-    .insert(diaryEntries)
-    .values({
-      id,
-      agentId,
-      date,
-      type: 'daily',
-      content,
-      moodValence: mood?.valence ?? null,
-      moodArousal: mood?.arousal ?? null,
-      moodDominance: mood?.dominance ?? null,
-      source: 'auto',
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+  const inserted = handle.sqlite.transaction(() => {
+    if (!isDataGenerationCurrent(handle, generation)) return false;
+    if (hasDiaryForDate(handle, agentId, date)) return false;
+    if (!hasMessagesOnDate(handle, agentId, date)) return false;
+    handle.db
+      .insert(diaryEntries)
+      .values({
+        id,
+        agentId,
+        date,
+        type: 'daily',
+        content,
+        moodValence: mood?.valence ?? null,
+        moodArousal: mood?.arousal ?? null,
+        moodDominance: mood?.dominance ?? null,
+        source: 'auto',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    return true;
+  })();
+  if (!inserted) {
+    return { created: false, diaryId: null, reason: 'data-reset' };
+  }
   void publishEvent('diary_created', { agentId, diaryId: id, date });
   return { created: true, diaryId: id, reason: 'generated' };
 }

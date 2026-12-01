@@ -8,6 +8,7 @@ import { extractFacts } from './extractor';
 import { computeHalfLifeHours } from './gating';
 import { createMemory } from '../memories/service';
 import type { MemoryOwner } from '../memories/repository';
+import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 
 /**
  * 抽取管线（S3b）：把 extractor 的产物写入 memories 表。
@@ -45,18 +46,27 @@ export function createDefaultExtractComplete(handle: DbHandle): CompleteFn {
   };
 }
 
+function sourceMessageExists(handle: DbHandle, messageId: string): boolean {
+  return !!handle.sqlite.prepare('SELECT 1 FROM messages WHERE id = ?').get(messageId);
+}
+
 /** 单条消息的抽取 + 入库。返回入库条数；所有可预期失败都已吞掉。 */
 export async function extractAndStoreFacts(
   handle: DbHandle,
   input: FactEncodingInput,
   complete: CompleteFn = createDefaultExtractComplete(handle),
 ): Promise<number> {
+  const generation = getDataGeneration(handle);
   let stored = 0;
   const { facts, error } = await extractFacts(complete, input.userText);
   if (error) {
     console.warn(
       `[extract] skip facts for ${input.sourceMessageId}: ${error}`,
     );
+    return 0;
+  }
+  // 删除全部数据会递增代次并清空消息；旧任务的抽取结果不得再落库
+  if (!isDataGenerationCurrent(handle, generation) || !sourceMessageExists(handle, input.sourceMessageId)) {
     return 0;
   }
 

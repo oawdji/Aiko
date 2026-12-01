@@ -4,6 +4,7 @@ import { conversationSummaries, memories, messages } from '../db/schema';
 import type { DbHandle } from '../db/client';
 import type { MemoryOwner } from './repository';
 import type { CompleteFn } from '../extraction/types';
+import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 
 /**
  * 记忆生命周期（memory-emotion-design.md §6）：
@@ -206,6 +207,7 @@ async function executeSummaryTask(
   complete: CompleteFn,
   nowIso: string,
 ): Promise<'ready' | 'failed'> {
+  const generation = getDataGeneration(handle);
   const row = handle.db
     .select()
     .from(conversationSummaries)
@@ -233,6 +235,7 @@ async function executeSummaryTask(
     });
     const content = text.trim();
     if (!content) throw new Error('summary completion is empty');
+    if (!isDataGenerationCurrent(handle, generation)) return 'failed';
     handle.db
       .update(conversationSummaries)
       .set({ content, status: 'ready', updatedAt: nowIso })
@@ -241,11 +244,13 @@ async function executeSummaryTask(
     return 'ready';
   } catch (error) {
     console.warn('[summary] task failed:', error);
-    handle.db
-      .update(conversationSummaries)
-      .set({ status: 'failed', updatedAt: nowIso })
-      .where(eq(conversationSummaries.id, summaryId))
-      .run();
+    if (isDataGenerationCurrent(handle, generation)) {
+      handle.db
+        .update(conversationSummaries)
+        .set({ status: 'failed', updatedAt: nowIso })
+        .where(eq(conversationSummaries.id, summaryId))
+        .run();
+    }
     return 'failed';
   }
 }
