@@ -31,13 +31,13 @@ export function MessageComposer({ onSend, onStop, isBusy }: Props) {
           }
         }}
         placeholder="试试：我刚才说了什么？（含“409”可测冲突）"
-        className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-neutral-900 px-3 py-2.5 text-base outline-none focus:border-sky-600 sm:text-sm"
+        className="min-w-0 flex-1 rounded-2xl border border-neutral-700 bg-neutral-900/80 px-3 py-2.5 text-base outline-none transition focus:border-sky-500 focus:shadow-[0_0_0_3px_rgb(255_126_182/0.15)] sm:text-sm"
       />
       <button
         type="button"
         onClick={send}
         disabled={!draft.trim() || isBusy}
-        className="shrink-0 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40 hover:bg-sky-600"
+        className="shrink-0 rounded-2xl bg-sky-700 px-4 py-2.5 text-sm font-medium text-white shadow-[0_0_14px_rgb(255_92_157/0.25)] transition disabled:cursor-not-allowed disabled:opacity-40 hover:bg-sky-600"
       >
         {isBusy ? '生成中…' : '发送'}
       </button>
@@ -45,7 +45,7 @@ export function MessageComposer({ onSend, onStop, isBusy }: Props) {
         <button
           type="button"
           onClick={onStop}
-          className="shrink-0 rounded-xl bg-neutral-700 px-4 py-2.5 text-sm font-medium hover:bg-neutral-600"
+          className="shrink-0 rounded-2xl bg-neutral-700 px-4 py-2.5 text-sm font-medium hover:bg-neutral-600"
         >
           停止
         </button>

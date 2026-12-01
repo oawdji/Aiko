@@ -1,5 +1,51 @@
 @import "tailwindcss";
 
+/*
+ * AikoNight —— 深夜霓虹二次元主题（仅深色）
+ * 思路：直接重定义 Tailwind v4 调色板变量，让全部组件一次换血；
+ * 语义约定：neutral = 靛蓝夜空底色，sky = 樱粉（用户 / 主操作），
+ *          amber = 全息青（Aiko 的批注与提醒），violet/emerald/red 保持原义。
+ */
+@theme {
+  /* ── 靛蓝夜空（原 neutral 语义：页面 / 面板 / 描边 / 文字）── */
+  --color-neutral-950: #100e1c;
+  --color-neutral-900: #1a1730;
+  --color-neutral-800: #2b2752;
+  --color-neutral-700: #3e3874;
+  --color-neutral-600: #5b549e;
+  --color-neutral-500: #8f88c9;
+  --color-neutral-400: #ada7dd;
+  --color-neutral-300: #d4cff5;
+  --color-neutral-200: #e9e5ff;
+  --color-neutral-100: #f5f2ff;
+
+  /* ── 樱粉（原 sky 语义：主按钮 / 用户气泡 / 用户划线）── */
+  --color-sky-50: #fff1f7;
+  --color-sky-100: #ffe3ee;
+  --color-sky-200: #ffc6dc;
+  --color-sky-300: #ff9ec6;
+  --color-sky-400: #ff7eb6;
+  --color-sky-500: #ff5c9d;
+  --color-sky-600: #d63377;
+  --color-sky-700: #a82659;
+  --color-sky-800: #7d1c44;
+  --color-sky-900: #551231;
+  --color-sky-950: #3b0c23;
+
+  /* ── 全息青（原 amber 语义：Aiko 批注 / 记忆徽标 / 提醒横幅）── */
+  --color-amber-50: #ecfeff;
+  --color-amber-100: #d3f9fd;
+  --color-amber-200: #aef3fb;
+  --color-amber-300: #7ee9f5;
+  --color-amber-400: #4fdcf0;
+  --color-amber-500: #22b8d9;
+  --color-amber-600: #1091b1;
+  --color-amber-700: #0d738f;
+  --color-amber-800: #0e586e;
+  --color-amber-900: #103f52;
+  --color-amber-950: #092633;
+}
+
 html,
 body,
 #root {
@@ -8,4 +54,188 @@ body,
 
 body {
   overflow: hidden;
+  background-color: #100e1c;
+}
+
+/* 夜空装饰层：顶部樱粉/星紫极光 + 稀疏星点（纯 CSS，无图片资源，无动画） */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1100px 520px at 85% -12%, rgb(255 126 182 / 0.13), transparent 65%),
+    radial-gradient(900px 480px at 8% -18%, rgb(150 130 255 / 0.16), transparent 62%),
+    radial-gradient(1.6px 1.6px at 24px 38px, rgb(255 255 255 / 0.5), transparent 55%),
+    radial-gradient(1.1px 1.1px at 128px 96px, rgb(126 233 245 / 0.42), transparent 55%),
+    radial-gradient(1.2px 1.2px at 208px 168px, rgb(255 158 198 / 0.38), transparent 55%),
+    radial-gradient(1px 1px at 76px 190px, rgb(255 255 255 / 0.3), transparent 55%);
+  background-size:
+    auto,
+    auto,
+    264px 224px,
+    312px 264px,
+    288px 240px,
+    352px 300px;
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, repeat;
+}
+
+/* 让应用内容浮在夜空层之上 */
+#root {
+  position: relative;
+  z-index: 1;
+}
+
+::selection {
+  background: rgb(255 126 182 / 0.35);
+}
+
+/* 细圆滚动条（Firefox + WebKit） */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3e3874 transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #3e3874;
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #5b549e;
+  background-clip: content-box;
+}
+
+:focus-visible {
+  outline: 2px solid #ff7eb6;
+  outline-offset: 2px;
+}
+
+@layer components {
+  /* 气泡：Aiko —— 深紫底 + 青→紫→粉渐变描边，左上角收平模拟气泡尾巴 */
+  .aiko-bubble-aiko {
+    border: 1.5px solid transparent;
+    border-radius: 1rem;
+    border-top-left-radius: 0.3rem;
+    background:
+      linear-gradient(rgb(43 39 82 / 0.92), rgb(43 39 82 / 0.92)) padding-box,
+      linear-gradient(135deg, #7ee9f5, #b8a6ff 55%, #ff9ec6) border-box;
+    box-shadow: 0 4px 18px rgb(34 184 217 / 0.1);
+  }
+
+  /* 气泡：用户 —— 樱粉夜色底 + 粉描边，右上角收平 */
+  .aiko-bubble-user {
+    border: 1px solid rgb(255 126 182 / 0.35);
+    border-radius: 1rem;
+    border-top-right-radius: 0.3rem;
+    background: linear-gradient(135deg, rgb(85 18 49 / 0.8), rgb(125 28 68 / 0.75));
+    box-shadow: 0 4px 18px rgb(255 92 157 / 0.1);
+  }
+
+  /* 贴纸徽章：面板小标题，微微歪斜像手账贴纸 */
+  .aiko-sticker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.625rem;
+    border: 1px solid rgb(255 126 182 / 0.45);
+    border-radius: 9999px;
+    background: linear-gradient(120deg, rgb(255 92 157 / 0.16), rgb(150 130 255 / 0.18));
+    color: #ffc6dc;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    transform: rotate(-1.2deg);
+  }
+}
+
+/* ── 完全体动效层 ── */
+
+@keyframes aiko-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+/* 消息入场浮现 */
+.aiko-rise {
+  animation: aiko-rise 0.3s ease-out both;
+}
+
+@keyframes aiko-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+/* 立绘悬浮呼吸 */
+.aiko-portrait-float {
+  animation: aiko-bob 6s ease-in-out infinite;
+}
+
+/* 立绘占位框：樱→紫→青渐变描边 */
+.aiko-portrait-frame {
+  border: 1.5px solid transparent;
+  border-radius: 1rem;
+  background:
+    linear-gradient(rgb(26 23 48 / 0.9), rgb(16 14 28 / 0.92)) padding-box,
+    linear-gradient(160deg, #ff9ec6, #b8a6ff 55%, #7ee9f5) border-box;
+  box-shadow: 0 8px 28px rgb(150 130 255 / 0.18);
+}
+
+/* 樱花瓣：锥形圆角 + 下落摆动 */
+.aiko-petal {
+  position: absolute;
+  top: -3%;
+  border-radius: 80% 20% 80% 20% / 75% 30% 70% 25%;
+  background: linear-gradient(135deg, rgb(255 158 198 / 0.75), rgb(255 92 157 / 0.45));
+  opacity: 0;
+  animation-name: aiko-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes aiko-fall {
+  0% {
+    transform: translate3d(0, -2vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(var(--drift, 30px), 55vh, 0) rotate(200deg);
+  }
+  92% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(calc(var(--drift, 30px) * -0.6), 105vh, 0) rotate(380deg);
+    opacity: 0;
+  }
+}
+
+/* 无障碍：用户偏好减弱动效时全部关闭 */
+@media (prefers-reduced-motion: reduce) {
+  .aiko-rise,
+  .aiko-portrait-float {
+    animation: none !important;
+  }
+  .aiko-petal {
+    display: none;
+  }
 }

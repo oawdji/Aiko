@@ -12,6 +12,8 @@ import { MessageList } from '../chat/components/MessageList';
 import { useAgentChat } from '../chat/hooks/use-agent-chat';
 import { extractStateEvents } from '../chat/utils/extract-state-events';
 import { DevChecklist } from './DevChecklist';
+import { CharacterPortrait } from './CharacterPortrait';
+import { SakuraLayer } from './SakuraLayer';
 import { PromptSnapshotViewer } from '../status/components/PromptSnapshotViewer';
 import { SettingsDialog } from '../settings/components/SettingsDialog';
 import {
@@ -306,6 +308,7 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
 
   return (
     <main className="flex h-dvh bg-neutral-950 text-neutral-100">
+      <SakuraLayer />
       {historyOpen && (
         <button
           type="button"
@@ -350,7 +353,12 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
             历史
           </button>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-lg font-semibold">{bootstrap.agent.displayName}</h1>
+            <h1 className="truncate text-lg font-semibold">
+              <span aria-hidden className="mr-1 text-sky-400">
+                ✦
+              </span>
+              {bootstrap.agent.displayName}
+            </h1>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-400">
               <span>已载入 {session.messages.length} 条</span>
               <span>
@@ -491,6 +499,7 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
             关闭
           </button>
         </div>
+        <CharacterPortrait displayName={bootstrap.agent.displayName} />
         <StatusPanel agentId={bootstrap.agent.id} conversationId={session.id} />
         <StatusTimeline agentId={bootstrap.agent.id} />
         <DevChecklist />

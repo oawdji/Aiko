@@ -67,14 +67,14 @@ export function HistorySidebar({
   return (
     <nav aria-label="历史记录" className="flex h-full min-h-0 w-full flex-col">
       <div className="flex items-center justify-between px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2">
-        <h2 className="text-xs font-semibold tracking-wide text-neutral-400">历史记录</h2>
+        <h2 className="aiko-sticker">✦ 历史记录</h2>
         <div className="flex items-center gap-1">
           <button
             type="button"
             aria-label="新建会话"
             disabled={disabled}
             onClick={onNew}
-            className="rounded-md border border-neutral-700 px-2 py-1 text-[11px] text-neutral-300 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-sky-600/50 px-2 py-1 text-[11px] text-sky-300 hover:bg-sky-900/40 disabled:cursor-not-allowed disabled:opacity-50"
           >
             ＋ 新会话
           </button>
@@ -146,7 +146,7 @@ export function HistorySidebar({
                 onClick={() => onSelect(item.id)}
                 className={`flex w-full flex-col gap-0.5 rounded-lg py-2 pl-3 pr-10 text-left disabled:cursor-not-allowed disabled:opacity-50 ${
                   selected
-                    ? 'bg-neutral-800 text-neutral-100'
+                    ? 'bg-neutral-800 text-neutral-100 shadow-[inset_2px_0_0_0_#ff7eb6]'
                     : 'text-neutral-300 hover:bg-neutral-900'
                 }`}
               >
@@ -173,7 +173,7 @@ export function HistorySidebar({
 
       {uiLinks.length > 0 && (
         <div aria-label="插件工具链接" className="border-t border-neutral-800 px-3 py-2">
-          <h2 className="mb-1 text-xs font-semibold tracking-wide text-neutral-400">插件链接</h2>
+          <h2 className="aiko-sticker">插件链接</h2>
           <ul className="space-y-1">
             {uiLinks.map((link) => (
               <li key={link.pluginId + link.url}>

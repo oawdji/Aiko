@@ -25,7 +25,7 @@ export function MessageList({ messages, onRegenerate, disabled }: Props) {
     >
       {messages.length === 0 ? (
         <p className="m-auto max-w-xs text-center text-sm text-neutral-500">
-          还没有消息。在下方输入，开始对话。
+          ✧ 还没有消息。在下方输入，开始对话。
         </p>
       ) : (
         messages.map((message, index) => (
