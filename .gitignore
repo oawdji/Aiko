@@ -23,3 +23,6 @@ docs/参考.md
 # python bytecode
 __pycache__/
 *.pyc
+
+# cloned third-party tool repos (reference only, has its own .git)
+skills/
