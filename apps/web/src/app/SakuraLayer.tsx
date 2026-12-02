@@ -29,7 +29,7 @@ const PETALS: readonly Petal[] = [
  */
 export function SakuraLayer() {
   return (
-    <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+    <div aria-hidden className="pointer-events-none fixed inset-0 z-[1] overflow-hidden">
       {PETALS.map((petal, index) => (
         <span
           key={index}

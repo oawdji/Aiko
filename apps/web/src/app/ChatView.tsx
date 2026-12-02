@@ -307,7 +307,7 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
   const llmConfigured = llmSettings?.llm.apiKeyConfigured ?? true;
 
   return (
-    <main className="flex h-dvh bg-neutral-950 text-neutral-100">
+    <main className="flex h-dvh text-neutral-100">
       <SakuraLayer />
       {historyOpen && (
         <button
