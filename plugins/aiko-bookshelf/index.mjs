@@ -9,6 +9,8 @@ const CHUNK_TARGET = 1000;
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_EPUB_ENTRY_BYTES = 8 * 1024 * 1024;
 const MAX_ANNOTATIONS_PER_CHAPTER = 3;
+/** 每多少字目标一条批注（按章节篇幅自适应，硬顶 MAX_ANNOTATIONS_PER_CHAPTER）。 */
+const CHARS_PER_ANNOTATION = 3000;
 const MAX_ANNOTATION_LENGTH = 280;
 const MAX_NOTE_COMMENT_LENGTH = 280;
 const MAX_RECAP_LENGTH = 400;
@@ -221,6 +223,12 @@ export function install(api) {
       FOREIGN KEY (session_id) REFERENCES reading_sessions(id) ON DELETE CASCADE
     )`,
   ].join(';\n'));
+  // 存量库迁移：共读会话增加自动批注开关列（老库无此列时静默跳过）。
+  try {
+    sqlite.exec('ALTER TABLE reading_sessions ADD COLUMN auto_annotations INTEGER NOT NULL DEFAULT 1');
+  } catch {
+    // 列已存在或旧库结构不同，忽略
+  }
 
   function parseTxt(buf) {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
@@ -444,6 +452,7 @@ export function install(api) {
       bookId: row.book_id,
       status: row.status,
       chunkCursor: row.chunk_cursor,
+      autoAnnotations: row.auto_annotations === 0 ? false : true,
       startedAt: row.started_at,
       updatedAt: row.updated_at,
     };
@@ -489,6 +498,8 @@ export function install(api) {
       .get(sessionId, agentId);
   }
 
+  const FRONT_MATTER_TITLE_RE = /^(目录|目錄|封面|版权|版權|内容简介|內容簡介)/;
+
   function chapterList(bookId) {
     const rows = sqlite
       .prepare('SELECT chunk_index, chapter FROM book_chunks WHERE book_id = ? ORDER BY chunk_index')
@@ -506,10 +517,16 @@ export function install(api) {
           title: titled ? row.chapter : null,
           startChunk: row.chunk_index,
           endChunk: row.chunk_index,
+          frontMatter: false,
         };
         groups.push(current);
       }
       current.endChunk = row.chunk_index;
+      if (FRONT_MATTER_TITLE_RE.test(row.chapter ?? '')) current.frontMatter = true;
+    }
+    // 正文前的无标题块（封面/扉页/前言）视为 front matter，前提是后面确实有标题章节。
+    if (groups.length > 1 && groups[0].title == null && groups.some((g) => g.title != null)) {
+      groups[0].frontMatter = true;
     }
     return groups;
   }
@@ -584,7 +601,10 @@ export function install(api) {
           }
         : { key: 'empty', title: null, startChunk: 0, endChunk: 0, chunks: [] },
       annotations: chapter ? getAnnotations(session.id, chapter).map(serializeAnnotation) : [],
-      annotationsStatus: run?.status ?? 'pending',
+      annotationsStatus:
+        chapter?.frontMatter
+          ? 'ready' // 目录/封面不批注，直接就绪
+          : run?.status ?? (session.auto_annotations === 0 ? 'ready' : 'pending'),
       notes: getNotes(session.id).map(serializeNote),
       storySoFar: recapRow?.content ?? '',
       storySoFarStatus: recapRow?.status ?? 'ready',
@@ -632,8 +652,9 @@ export function install(api) {
 
   function ensureChapterAnnotations(session) {
     if (session.status !== 'active') return;
+    if (session.auto_annotations === 0) return; // 用户关闭了自动批注
     const chapter = chapterAt(session.book_id, session.chunk_cursor);
-    if (!chapter) return;
+    if (!chapter || chapter.frontMatter) return; // 目录/封面不批注
     const inserted = sqlite
       .prepare(
         `INSERT OR IGNORE INTO reading_chapter_runs
@@ -664,7 +685,7 @@ export function install(api) {
     });
   }
 
-  function parseAnnotations(raw, chunks) {
+  function parseAnnotations(raw, chunks, maxCount) {
     let text = String(raw ?? '').trim();
     const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (fence) text = fence[1].trim();
@@ -681,7 +702,7 @@ export function install(api) {
     const byIndex = new Map(chunks.map((chunk) => [chunk.chunk_index, chunk]));
     const picked = [];
     for (const item of items) {
-      if (picked.length >= MAX_ANNOTATIONS_PER_CHAPTER) break;
+      if (picked.length >= maxCount) break;
       if (!item || typeof item !== 'object') continue;
       const chunkIndex = Number(item.chunk) - 1;
       const chunk = byIndex.get(chunkIndex);
@@ -719,6 +740,12 @@ export function install(api) {
         chunks.map((chunk) => `[第 ${chunk.chunk_index + 1} 段]\n${truncate(chunk.content, 1800)}`).join('\n\n'),
         12_000,
       );
+      // 按章节篇幅自适应批注数量（硬顶 MAX_ANNOTATIONS_PER_CHAPTER）。
+      const totalChars = chunks.reduce((sum, chunk) => sum + chunk.content.length, 0);
+      const targetCount = Math.min(
+        MAX_ANNOTATIONS_PER_CHAPTER,
+        Math.max(1, Math.ceil(totalChars / CHARS_PER_ANNOTATION)),
+      );
       const raw = await api.llm.complete({
         system: loadPrompt('bookshelf_annotation_system', ANNOTATION_SYSTEM_PROMPT),
         prompt: [
@@ -728,6 +755,7 @@ export function install(api) {
           personaHint(session.agent_id)
             ? `你的性格锚点（批注必须出自"你"这个人格，用她的语气、节奏和小习惯写，绝不要用书评人或读后感口吻）：\n${personaHint(session.agent_id)}`
             : '',
+          `批注数量：${targetCount} 条（按章节篇幅自动确定）`,
           recapContent
             ? `你们已读部分的故事线（理解本章的背景，禁止据此提及未读章节）：\n${recapContent}`
             : '',
@@ -737,7 +765,7 @@ export function install(api) {
         maxOutputTokens: 2000,
         timeoutMs: 60_000,
       });
-      const annotations = parseAnnotations(raw, chunks);
+      const annotations = parseAnnotations(raw, chunks, targetCount);
       // 空响应（如推理模型把 token 预算耗在思考上导致截断）不能当作"本章无批注"，否则用户看到 ready 却无法重试。
       if (annotations.length === 0) throw new Error('no usable annotations from llm');
       sqlite.transaction(() => {
@@ -1148,6 +1176,10 @@ export function install(api) {
     const book = getBook(bookId, agentId);
     if (!book) return respondErr(c, 'BOOK_NOT_FOUND', 'book not found', 404);
     if (book.status !== 'ready') return respondErr(c, 'BOOK_NOT_READY', 'book is not ready', 409);
+    // 从中间章节开始：startChunk ∈ [0, total_chunks-1]，非法值回退第一章。
+    const rawStart = Number(body?.startChunk);
+    const startChunk =
+      Number.isInteger(rawStart) && rawStart >= 0 && rawStart < (book.total_chunks ?? 0) ? rawStart : 0;
     const existing = sqlite
       .prepare("SELECT * FROM reading_sessions WHERE book_id = ? AND agent_id = ? AND status = 'active'")
       .get(bookId, agentId);
@@ -1160,9 +1192,13 @@ export function install(api) {
     sqlite
       .prepare(
         `INSERT INTO reading_sessions (id, agent_id, book_id, status, chunk_cursor, started_at, updated_at)
-         VALUES (?, ?, ?, 'active', 0, ?, ?)`,
+         VALUES (?, ?, ?, 'active', ?, ?, ?)`,
       )
-      .run(id, agentId, bookId, now, now);
+      .run(id, agentId, bookId, startChunk, now, now);
+    // 从中间章节开始：一次性预填覆盖跳过章节的故事线（失败时下次翻章自动重试）。
+    if (startChunk > 0) {
+      triggerRecap(id, { startChunk: 0, endChunk: startChunk - 1, title: null });
+    }
     const session = getSession(id, agentId);
     return c.json({ created: true, view: viewForSession(session) }, 201);
   });
@@ -1318,11 +1354,31 @@ export function install(api) {
     return c.json({ view: buildView(getSession(id, agentId)) });
   });
 
-  router.post('/reading/sessions/:id/reset', (c) => {
+  router.post('/reading/sessions/:id/auto-annotations', async (c) => {
     const agentId = requestAgentId(c.req.query('agentId'));
     const id = c.req.param('id');
     const session = getSession(id, agentId);
     if (!session) return respondErr(c, 'SESSION_NOT_FOUND', 'reading session not found', 404);
+    const body = await readJson(c);
+    const enabled = body?.enabled !== false;
+    sqlite
+      .prepare('UPDATE reading_sessions SET auto_annotations = ?, updated_at = ? WHERE id = ?')
+      .run(enabled ? 1 : 0, nowIso(), id);
+    return c.json({ view: buildView(getSession(id, agentId)) });
+  });
+
+  router.post('/reading/sessions/:id/reset', async (c) => {
+    const agentId = requestAgentId(c.req.query('agentId'));
+    const id = c.req.param('id');
+    const session = getSession(id, agentId);
+    if (!session) return respondErr(c, 'SESSION_NOT_FOUND', 'reading session not found', 404);
+    const body = await readJson(c);
+    const book = getBook(session.book_id, agentId);
+    const rawStart = Number(body?.startChunk);
+    const startChunk =
+      book && Number.isInteger(rawStart) && rawStart >= 0 && rawStart < (book.total_chunks ?? 0)
+        ? rawStart
+        : 0;
     const active = sqlite
       .prepare("SELECT * FROM reading_sessions WHERE book_id = ? AND agent_id = ? AND status = 'active'")
       .get(session.book_id, agentId);
@@ -1334,10 +1390,13 @@ export function install(api) {
       sqlite
         .prepare(
           `INSERT INTO reading_sessions (id, agent_id, book_id, status, chunk_cursor, started_at, updated_at)
-           VALUES (?, ?, ?, 'active', 0, ?, ?)`,
+           VALUES (?, ?, ?, 'active', ?, ?, ?)`,
         )
-        .run(newId, agentId, session.book_id, now, now);
+        .run(newId, agentId, session.book_id, startChunk, now, now);
     })();
+    if (startChunk > 0) {
+      triggerRecap(newId, { startChunk: 0, endChunk: startChunk - 1, title: null });
+    }
     return c.json({ created: true, view: viewForSession(getSession(newId, agentId)) }, 201);
   });
 

@@ -4,6 +4,7 @@ import {
   addReadingNote,
   deleteBook,
   fetchActiveReading,
+  fetchBook,
   fetchBooks,
   fetchReadingSession,
   finishReading,
@@ -11,6 +12,7 @@ import {
   previousReading,
   resetReading,
   retryReadingAnnotations,
+  setAutoAnnotations,
   startReading,
   uploadBook,
 } from '../api/bookshelf-api';
@@ -48,6 +50,12 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
   const [resetArmed, setResetArmed] = useState(false);
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
   const [activePopover, setActivePopover] = useState<ActivePopover | null>(null);
+  const [picker, setPicker] = useState<{
+    bookId: string;
+    chapters: string[];
+    mode: 'start' | 'reset';
+    start: number;
+  } | null>(null);
   const articleRef = useRef<HTMLElement>(null);
   const markRefs = useRef(new Map<string, HTMLElement>());
   const requestIdRef = useRef(0);
@@ -144,12 +152,12 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
     }
   };
 
-  const handleStart = async (bookId: string) => {
+  const beginReading = async (bookId: string, startChunk: number) => {
     setTurning(true);
     setError(null);
     setNotice(null);
     try {
-      const response = await startReading(agentId, bookId);
+      const response = await startReading(agentId, bookId, { startChunk });
       setView(response.view);
       await refreshBooks();
     } catch (reason) {
@@ -157,6 +165,35 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
     } finally {
       setTurning(false);
     }
+  };
+
+  const openPicker = async (bookId: string, mode: 'start' | 'reset') => {
+    try {
+      const detail = await fetchBook(bookId, agentId);
+      setPicker({ bookId, chapters: detail.book.chapters ?? [], mode, start: 0 });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '无法获取章节列表');
+    }
+  };
+
+  const confirmPicker = (startChunk: number) => {
+    if (!picker) return;
+    const { bookId, mode } = picker;
+    setPicker(null);
+    if (mode === 'start') {
+      void beginReading(bookId, startChunk);
+    } else if (view) {
+      void resetReading(view.session.id, agentId, { startChunk }).then((response) => setView(response.view));
+    }
+  };
+
+  const handleStart = async (bookId: string) => {
+    const book = books.find((item) => item.id === bookId);
+    if (book?.activeSessionId) {
+      await beginReading(bookId, 0); // 继续共读：服务端返回现有会话
+      return;
+    }
+    await openPicker(bookId, 'start');
   };
 
   const handleDeleteBook = async (book: BookDTO) => {
@@ -480,11 +517,11 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                     <p className="font-medium">你们读完了这一段旅程。</p>
                     <button
                       type="button"
-                      onClick={() => void handleReset()}
+                      onClick={() => void openPicker(view.book.id, 'reset')}
                       disabled={turning}
                       className="mt-2 rounded border border-emerald-700 px-2 py-1 text-emerald-200 hover:bg-emerald-900 disabled:opacity-50"
                     >
-                      {resetArmed ? '确认从头读？' : '重新读一遍'}
+                      重新读一遍
                     </button>
                   </div>
                 )}
@@ -492,14 +529,27 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                 <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
                   <div className="mb-2 flex items-center justify-between">
                     <h3 className="aiko-sticker">Aiko 的批注</h3>
-                    <button
-                      type="button"
-                      onClick={() => void runViewAction(() => retryReadingAnnotations(view.session.id, agentId))}
-                      disabled={view.annotationsStatus === 'pending'}
-                      className="text-[11px] text-amber-400 hover:text-amber-300 disabled:opacity-40"
-                    >
-                      {view.annotationsStatus === 'pending' ? '生成中…' : '重新生成本章批注'}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void setAutoAnnotations(view.session.id, agentId, !view.session.autoAnnotations).then(setView)
+                        }
+                        className={`text-[11px] disabled:opacity-40 ${
+                          view.session.autoAnnotations ? 'text-amber-400' : 'text-neutral-500'
+                        }`}
+                      >
+                        自动批注 {view.session.autoAnnotations ? '开' : '关'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void runViewAction(() => retryReadingAnnotations(view.session.id, agentId))}
+                        disabled={view.annotationsStatus === 'pending'}
+                        className="text-[11px] text-amber-400 hover:text-amber-300 disabled:opacity-40"
+                      >
+                        {view.annotationsStatus === 'pending' ? '生成中…' : '重新生成本章批注'}
+                      </button>
+                    </div>
                   </div>
                   {view.annotationsStatus === 'pending' ? (
                     <p className="text-xs leading-6 text-neutral-500">她正在这一章的书页边写下想法…</p>
@@ -697,6 +747,48 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                 <p className="text-right text-[11px] text-neutral-600">你的划线</p>
               </>
             ) : null}
+          </div>
+        </div>
+      )}
+      {picker && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 p-4 sm:items-center"
+          onClick={() => setPicker(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-4"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <p className="mb-2 text-sm text-neutral-200">
+              {picker.mode === 'start' ? '从哪一章开始读？' : '重新读一遍，从哪一章开始？'}
+            </p>
+            <select
+              className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm outline-none focus:border-sky-500"
+              defaultValue="0"
+              onChange={(event) => setPicker({ ...picker, start: Number(event.target.value) })}
+            >
+              {picker.chapters.map((title, index) => (
+                <option key={title} value={index}>
+                  {title}
+                </option>
+              ))}
+            </select>
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPicker(null)}
+                className="rounded border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => confirmPicker(picker.start)}
+                className="rounded bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+              >
+                {picker.mode === 'start' ? '开始共读' : '重新读'}
+              </button>
+            </div>
           </div>
         </div>
       )}

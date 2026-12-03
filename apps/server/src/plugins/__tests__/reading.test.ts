@@ -478,4 +478,85 @@ describe('aiko-bookshelf 共读', () => {
       annotationLlmEmpty = false;
     }
   });
+
+  it('目录与封面不生成批注，正文章节正常生成', async () => {
+    // TXT 解析下：正文前的无标题块（前言/目录/卷首语）合并为 front matter，第一章起才是正文。
+    const bookId = await uploadText(
+      `前言${'文'.repeat(1200)}\n卷首语一二三四五\n第一章\n${'甲'.repeat(1200)}\n第二章\n${'乙'.repeat(1200)}`,
+      '目录边界.txt',
+    );
+    const started = await startReading(bookId);
+    // 起点是 front matter（无标题前言）：不排程批注
+    expect(started.view.annotationsStatus).toBe('ready');
+    expect(started.view.annotations).toHaveLength(0);
+
+    // 翻到第一章：开始批注
+    const first = await app.request(
+      `/api/reading/sessions/${started.view.session.id}/next?agentId=${DEFAULT_AGENT_ID}`,
+      { method: 'POST' },
+    );
+    expect(((await first.json()) as { view: ReadingView }).view.chapter.title).toBe('第一章');
+    const ready = await waitForAnnotations(started.view.session.id);
+    expect(ready.annotations.length).toBeGreaterThan(0);
+  });
+
+  it('自动批注开关：关闭后新章节不排程，手动重新生成仍可用', async () => {
+    const bookId = await uploadBook(['可批注片段', '第二段内容']);
+    const started = await startReading(bookId);
+    const sessionId = started.view.session.id;
+
+    const off = await app.request(`/api/reading/sessions/${sessionId}/auto-annotations?agentId=${DEFAULT_AGENT_ID}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    expect(((await off.json()) as { view: ReadingView }).view.session.autoAnnotations).toBe(false);
+
+    // 翻到第二章：自动批注关闭 → 不排程（状态 ready、批注为空）
+    await app.request(`/api/reading/sessions/${sessionId}/next?agentId=${DEFAULT_AGENT_ID}`, { method: 'POST' });
+    const offView = await fetchView(sessionId);
+    expect(offView.chapter.title).toBe('第二章');
+    expect(offView.annotationsStatus).toBe('ready');
+    expect(offView.annotations).toHaveLength(0);
+
+    // 手动重新生成不受开关影响
+    const retry = await app.request(`/api/reading/sessions/${sessionId}/annotations/retry?agentId=${DEFAULT_AGENT_ID}`, {
+      method: 'POST',
+    });
+    expect(retry.status).toBe(200);
+    const ready = await waitForAnnotations(sessionId);
+    expect(ready.annotations.length).toBeGreaterThan(0);
+  });
+
+  it('从中间章节开始：cursor 落点正确，故事线预填覆盖跳过章节', async () => {
+    const markers = ['第一段标记', '第二段关键标记', '第三段未来标记'];
+    const bookId = await uploadBook(markers);
+    const chunks = (await (await app.request(`/api/books/${bookId}/chunks?agentId=${DEFAULT_AGENT_ID}`)).json()) as {
+      chunks: Array<{ index: number; chapter: string | null }>;
+    };
+    const secondStart = chunks.chunks.find((c) => c.chapter === '第二章')!.index;
+
+    const started = await app.request('/api/reading/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, bookId, startChunk: secondStart }),
+    });
+    expect(started.status).toBe(201);
+    const view = ((await started.json()) as { view: ReadingView }).view;
+    expect(view.session.chunkCursor).toBe(secondStart);
+    expect(view.chapter.title).toBe('第二章');
+
+    // 故事线异步预填：覆盖第一章，且不越过未读的第三章
+    let recapView = view;
+    for (let attempt = 0; attempt < 100 && recapView.storySoFarStatus !== 'ready'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      recapView = await fetchView(view.session.id);
+    }
+    expect(recapView.storySoFarStatus).toBe('ready');
+    expect(recapView.storySoFar).toBe(RECAP_TEXT);
+    const recapPrompt = llmPrompts.filter((item) => item.system.includes('到目前为止的故事线')).at(-1);
+    expect(recapPrompt?.prompt).toContain('第一段标记');
+    expect(recapPrompt?.prompt).not.toContain('第三段未来标记');
+  });
 });

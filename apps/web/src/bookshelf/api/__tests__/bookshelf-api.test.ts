@@ -31,6 +31,7 @@ const view = {
     bookId: 'book_1',
     status: 'active',
     chunkCursor: 0,
+    autoAnnotations: true,
     startedAt: '2026-11-20T00:00:00.000Z',
     updatedAt: '2026-11-20T00:00:00.000Z',
   },

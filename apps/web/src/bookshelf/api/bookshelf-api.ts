@@ -72,12 +72,13 @@ export function fetchActiveReading(agentId: string, options: RequestOptions = {}
 export function startReading(
   agentId: string,
   bookId: string,
-  options: RequestOptions = {},
+  options: { startChunk?: number } = {},
+  requestOptions: RequestOptions = {},
 ): Promise<{ created: boolean; view: ReadingViewDTO }> {
   return requestJson('/reading/sessions', ReadingStartResponseSchema, {
-    ...options,
+    ...requestOptions,
     method: 'POST',
-    body: { agentId, bookId },
+    body: { agentId, bookId, ...(options.startChunk !== undefined ? { startChunk: options.startChunk } : {}) },
   });
 }
 
@@ -137,12 +138,27 @@ export function finishReading(
 export function resetReading(
   sessionId: string,
   agentId: string,
-  options: RequestOptions = {},
+  options: { startChunk?: number } = {},
+  requestOptions: RequestOptions = {},
 ): Promise<{ created: boolean; view: ReadingViewDTO }> {
   return requestJson(sessionPath(sessionId, agentId, 'reset'), ReadingStartResponseSchema, {
+    ...requestOptions,
+    method: 'POST',
+    body: { agentId, ...(options.startChunk !== undefined ? { startChunk: options.startChunk } : {}) },
+  });
+}
+
+export function setAutoAnnotations(
+  sessionId: string,
+  agentId: string,
+  enabled: boolean,
+  options: RequestOptions = {},
+): Promise<ReadingViewDTO> {
+  return requestJson(sessionPath(sessionId, agentId, 'auto-annotations'), ReadingViewResponseSchema, {
     ...options,
     method: 'POST',
-  });
+    body: { agentId, enabled },
+  }).then((response) => response.view);
 }
 
 export function addReadingNote(

@@ -14,6 +14,7 @@ export const BookDTOSchema = z.object({
   status: BookStatusSchema,
   totalChunks: z.number().int().nonnegative(),
   activeSessionId: z.string().nullable().optional(),
+  chapters: z.array(z.string()).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -30,6 +31,7 @@ export const ReadingSessionDTOSchema = z.object({
   bookId: z.string(),
   status: ReadingSessionStatusSchema,
   chunkCursor: z.number().int().nonnegative(),
+  autoAnnotations: z.boolean(),
   startedAt: z.string(),
   updatedAt: z.string(),
 });
