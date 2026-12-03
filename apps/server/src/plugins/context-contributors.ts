@@ -45,6 +45,8 @@ export type ContextFacts = {
   memoryHits: ReadonlyArray<{ content: string }>;
   /** Python 语义检索命中的历史对话切片（可能为空 = 降级/无命中） */
   semanticHits: readonly string[];
+  /** 掷骰注入（测试用）；默认 Math.random。 */
+  random?: () => number;
 };
 
 export type ContextContributor = PluginDescriptor & {
@@ -167,8 +169,8 @@ contextContributorRegistry.register({
       .limit(1)
       .get();
     if (!row) return null; // 没有未讲过的梦：不浮出
-    // 浮出掷骰 0.7，避免每早都讲梦
-    if (Math.random() >= 0.7) return null;
+    // 浮出掷骰 0.7，避免每早都讲梦（random 可注入，测试确定）
+    if ((facts.random ?? Math.random)() >= 0.7) return null;
     facts.handle.db
       .update(dreams)
       .set({ surfacedAt: facts.now })

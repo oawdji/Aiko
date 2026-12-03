@@ -7,7 +7,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createDb, type DbHandle } from '../../db/client';
 import { runMigrations } from '../../db/migrate';
 import { seedDefaultData } from '../../db/seed';
-import { conversations, dreams, memories, messages, stateEvents } from '../../db/schema';
+import {
+  conversations,
+  dreams,
+  memories,
+  messages,
+  relationshipDimensions,
+  stateEvents,
+} from '../../db/schema';
 import { getDimensionState } from '../../relationship/dimensions';
 import { contextContributorRegistry } from '../../plugins/context-contributors';
 import { dreamRoute } from '../route';
@@ -292,6 +299,73 @@ describe('梦痕 contributor（隔离不变量）', () => {
     });
     expect(block).toContain('没有做梦');
     expect(block).toContain('不要编');
+  });
+
+  it('梦痕浮出掷骰可注入：命中浮出并标记，未中不浮出', async () => {
+    const contributor = contextContributorRegistry.get('builtin.dream-echo');
+    expect(contributor).toBeDefined();
+    // 关系达标（trust 0.6 ≥ 0.5）→ 进入掷骰分支
+    // 关系达标（trust 0.6 ≥ 0.5）→ 进入掷骰分支（relationship_dimensions 行惰性创建，直接插入）
+    handle.db
+      .insert(relationshipDimensions)
+      .values({
+        agentId: DEFAULT_AGENT_ID,
+        trust: 0.6,
+        familiarity: 0.3,
+        closeness: 0.4,
+        fun: 0.3,
+        dependency: 0.1,
+        tension: 0,
+        grudge: 0,
+        impression: '',
+        reason: '',
+        evalMessageCount: 0,
+        dailyChangesJson: '{}',
+        updatedAt: NOW,
+      })
+      .run();
+    seedMessagesFor('2026-11-12', 5);
+    await ensureDreamForDate(handle, DEFAULT_AGENT_ID, '2026-11-12', NOW, {
+      complete: dreamComplete('一个还没讲过的梦，锅里冒着热气。'),
+      random: () => 0.1,
+    });
+
+    // 掷骰未中（0.9 ≥ 0.7）：不浮出，surfaced_at 保持 null
+    const miss = await contributor!.contribute({
+      handle,
+      agentId: DEFAULT_AGENT_ID,
+      conversationId: 'conv_dream',
+      userText: '今天天气不错',
+      now: NOW,
+      emotion: null,
+      memoryHits: [],
+      semanticHits: [],
+      random: () => 0.9,
+    });
+    expect(miss).toBeNull();
+    expect(
+      handle.db.select().from(dreams).where(eq(dreams.dreamDate, '2026-11-12')).get()!.surfacedAt,
+    ).toBeNull();
+
+    // 掷骰命中（0.5 < 0.7）：浮出一句话，surfaced_at 标记
+    const hit = await contributor!.contribute({
+      handle,
+      agentId: DEFAULT_AGENT_ID,
+      conversationId: 'conv_dream',
+      userText: '今天天气不错',
+      now: NOW,
+      emotion: null,
+      memoryHits: [],
+      semanticHits: [],
+      random: () => 0.5,
+    });
+    expect(hit).toContain('【昨晚的梦】');
+    expect(hit).toContain('热气');
+    expect(
+      handle.db.select().from(dreams).where(eq(dreams.dreamDate, '2026-11-12')).get()!.surfacedAt,
+    ).not.toBeNull();
+    // 恢复维度默认状态（无行 = 回退默认），避免影响后续用例
+    handle.db.delete(relationshipDimensions).run();
   });
 
   it('关系维度未达阈值：不浮出（surfaced_at 保持 null）', async () => {
