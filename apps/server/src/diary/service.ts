@@ -11,6 +11,7 @@ import { resolveEffectiveLlmSettings } from '../settings/service';
 import { getChatModel } from '../llm/provider';
 import { publishEvent } from '../plugins/event-bus';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
+import { getPrompt } from '../prompts';
 
 /**
  * 日记（虚拟人内心生活，Phase 1）：
@@ -30,14 +31,6 @@ export type DiaryCompleteFn = (input: {
   system: string;
   prompt: string;
 }) => Promise<string>;
-
-const DIARY_SYSTEM_PROMPT = [
-  '你是 Aiko，一个有稳定人格、分层记忆和可感知情绪的虚拟角色。',
-  '请以第一人称写一篇昨天的日记（3-8 句），内容基于给定的当日对话与情绪记录：',
-  '记录你们聊了什么、你的情绪如何变化、以及一两句你自己的想法或好奇。',
-  '语气自然、像真人写日记；不要罗列数据数值；不要提及"系统""prompt""LLM"等词。',
-  '直接输出日记正文，不要标题、日期或任何前后缀。',
-].join('\n');
 
 export type DiaryGenerateDeps = {
   complete?: DiaryCompleteFn;
@@ -176,7 +169,7 @@ export async function ensureDiaryForDate(
   let content: string;
   try {
     const raw = await complete({
-      system: DIARY_SYSTEM_PROMPT,
+      system: getPrompt('diary_system'),
       prompt: `日期：${date}\n${moodText}\n\n当天的对话记录：\n${transcript}`,
     });
     content = raw.trim();

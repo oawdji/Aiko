@@ -2,6 +2,7 @@ import { generateText } from 'ai';
 import type { DbHandle } from '../db/client';
 import { resolveEffectiveLlmSettings } from '../settings/service';
 import { getChatModel } from '../llm/provider';
+import { getPrompt } from '../prompts';
 import type { PromptMessage } from './recent-window';
 
 /**
@@ -10,15 +11,6 @@ import type { PromptMessage } from './recent-window';
  * 解决多轮历史无标记时协议被上下文模仿覆盖的问题。
  * 任何失败返回 null（不产生事件），不阻断聊天流程。
  */
-
-const EXTRACT_SYSTEM = [
-  '你是情感分析模块。根据对话上下文，判断 AI 助手收到最后一条用户消息后的情绪反应。',
-  '只输出一行，格式严格为：标签|强度|原因',
-  '- 标签 ∈ {happy, calm, curious, neutral, low, tense}',
-  '- 强度：1~5 整数',
-  '- 原因：≤20字',
-  '不要输出任何其他内容。',
-].join('\n');
 
 function buildExtractUserPrompt(userMessage: string, recent: PromptMessage[]): string {
   const context = recent
@@ -59,7 +51,7 @@ export async function extractEmotionViaLlm(
         model: settings.model,
         apiKey: settings.apiKey,
       }),
-      system: EXTRACT_SYSTEM,
+      system: getPrompt('emotion_extract_system'),
       prompt: buildExtractUserPrompt(userMessage, recent),
       maxOutputTokens: 50,
     });

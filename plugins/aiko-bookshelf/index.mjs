@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 
 const CHAPTER_RE = /^(第[一二三四五六七八九十百千零0-9]+[章卷回节部]|序章|序言|楔子|尾声|后记|CHAPTER\s+[0-9IVXLC]+).*$/im;
@@ -12,6 +13,23 @@ const MAX_ANNOTATION_LENGTH = 280;
 const MAX_NOTE_COMMENT_LENGTH = 280;
 const MAX_RECAP_LENGTH = 400;
 const UNTITLED_CHAPTER_SIZE = 8;
+
+/** 提示词统一入口：与 server 共享 prompts.json（apps/server/src/prompts/prompts.json）。 */
+const PROMPTS_FILE = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../apps/server/src/prompts/prompts.json',
+);
+function loadPrompt(key, fallback) {
+  try {
+    const raw = JSON.parse(readFileSync(PROMPTS_FILE, 'utf8'));
+    const hit = raw?.[key];
+    const text = typeof hit === 'string' ? hit : hit?.text;
+    if (typeof text === 'string' && text.trim()) return text;
+  } catch {
+    // 配置缺失/损坏时回退内置默认
+  }
+  return fallback;
+}
 
 const ANNOTATION_SYSTEM_PROMPT = [
   '你是 Aiko，正在和用户一起读同一本章节。你要在章节里留下 2~3 条划线批注，像朋友在书页边写下的小感想。',
@@ -702,7 +720,7 @@ export function install(api) {
         12_000,
       );
       const raw = await api.llm.complete({
-        system: ANNOTATION_SYSTEM_PROMPT,
+        system: loadPrompt('bookshelf_annotation_system', ANNOTATION_SYSTEM_PROMPT),
         prompt: [
           `书名：《${book.title}》`,
           `章节：${chapter.title ?? '未命名章节'}`,
@@ -792,7 +810,7 @@ export function install(api) {
         .map((chunk) => chunk.content)
         .join('\n');
       const raw = await api.llm.complete({
-        system: NOTE_COMMENT_SYSTEM_PROMPT,
+        system: loadPrompt('bookshelf_note_comment_system', NOTE_COMMENT_SYSTEM_PROMPT),
         prompt: [
           `书名：《${book.title}》`,
           `章节：${chapter.title ?? '未命名章节'}`,
@@ -860,7 +878,7 @@ export function install(api) {
         if (parts.length === 0) throw new Error('chapter empty');
         const chapterText = parts.join('\n\n');
         const raw = await api.llm.complete({
-          system: RECAP_SYSTEM_PROMPT,
+          system: loadPrompt('bookshelf_recap_system', RECAP_SYSTEM_PROMPT),
           prompt: [
             `书名：《${book.title}》`,
             fromChunk < finishedChapter.startChunk

@@ -1,4 +1,5 @@
 import { ExtractedFactSchema, type CompleteFn, type ExtractionResult } from './types';
+import { getPrompt } from '../prompts';
 
 /**
  * 事实抽取器（F15，memory-emotion-design.md §4.1）。
@@ -6,16 +7,6 @@ import { ExtractedFactSchema, type CompleteFn, type ExtractionResult } from './t
  * - 任何失败（网络/超时/非法 JSON/字段缺失）都返回 { facts: [], error }，绝不抛出，
  *   调用方（chat pipeline）据此决定是否静默跳过。
  */
-export const EXTRACT_SYSTEM_PROMPT = [
-  '你是一个对话事实抽取器。从用户消息中抽取「关于用户的原子事实」。',
-  '规则：',
-  '1. 只抽取可长期成立的事实/偏好/目标/关系/事件，不要抽取闲聊、问候、对 Agent 说的话；',
-  '2. 每条事实一句话，主语统一为「用户」，中立陈述，不加推测；',
-  '3. type 取值：fact(事实) / preference(偏好) / goal(目标) / episode(事件) / relationship(关系)；',
-  '4. confidence ∈ [0,1]：明确直述 0.9+，明显但间接 0.7-0.9，猜测性 0.4 以下，宁低勿高；',
-  '5. 没有可抽取的事实时返回空数组。',
-  '只输出 JSON，格式：{"facts":[{"type":"fact","content":"用户正在学做饭","confidence":0.95}]}',
-].join('\n');
 
 const MAX_FACTS_PER_MESSAGE = 5;
 
@@ -74,7 +65,7 @@ export async function extractFacts(
   if (!userText.trim()) return { facts: [], error: null };
   try {
     const raw = await complete({
-      system: EXTRACT_SYSTEM_PROMPT,
+      system: getPrompt('extract_system'),
       prompt: userText,
     });
     return parseFactsResponse(raw);

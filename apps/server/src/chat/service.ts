@@ -15,8 +15,8 @@ import {
 import { getChatModel } from '../llm/provider';
 import { resolveEffectiveLlmSettings } from '../settings/service';
 import type { DbHandle } from '../db/client';
-import { PERSONA_CORE_MD } from '../db/generated/persona-core';
 import { getActivePersona } from '../persona/repository';
+import { getPrompt } from '../prompts';
 import { renderPersonaStyleSection } from '../persona/render';
 import { looksLikeStyleAdjustment } from '../persona/intent';
 import { agents, conversations, messages, stateEvents } from '../db/schema';
@@ -552,7 +552,7 @@ export async function runChatPipeline(
   // P1: 注入用户确认的表达风格配置（persona_versions active 版本；读取失败降级为仅锚点）。
   // 人格内核（锚点 + 风格）不开放插件化——这是安全边界。
   const activePersona = getActivePersona(handle, persisted.agentId);
-  const systemParts = [PERSONA_CORE_MD];
+  const systemParts = [getPrompt('persona_core_md')];
   if (activePersona) {
     systemParts.push(renderPersonaStyleSection(activePersona.evolvable, activePersona.version));
   }

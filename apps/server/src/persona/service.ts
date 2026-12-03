@@ -30,7 +30,8 @@ import {
   type PersonaCompleteFn,
 } from './llm';
 import { applyPatch, validatePatchLimits } from './patch';
-import { PERSONA_PROPOSE_SYSTEM_PROMPT, buildProposeUserPrompt } from './prompts';
+import { buildProposeUserPrompt } from './prompts';
+import { getPrompt } from '../prompts';
 import {
   countPendingProposals,
   getActivePersonaVersionRow,
@@ -121,7 +122,7 @@ export async function proposePersona(
   if (!active) throw new PersonaNoActivePersonaError(agentId);
 
   const raw = await complete({
-    system: PERSONA_PROPOSE_SYSTEM_PROMPT,
+    system: getPrompt('persona_propose_system'),
     prompt: buildProposeUserPrompt(requestText, active.evolvable),
   });
   const { patch, error } = parsePatchResponse(raw);

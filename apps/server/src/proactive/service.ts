@@ -12,7 +12,7 @@ import {
 } from '../persona/llm';
 import { loadProactiveConfig } from './config';
 import {
-  PROACTIVE_INSTRUCTIONS,
+  proactiveInstructions,
   buildCuriousPrompt,
   buildEmotionCarePrompt,
   buildMemoryRecallPrompt,
@@ -99,7 +99,7 @@ export async function evaluateProactive(
   if (active) {
     systemParts.push(renderPersonaStyleSection(active.evolvable, active.version));
   }
-  systemParts.push(PROACTIVE_INSTRUCTIONS);
+  systemParts.push(proactiveInstructions());
 
   const prompt =
     pick.strategy === 'emotion_care'

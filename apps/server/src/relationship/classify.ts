@@ -9,6 +9,7 @@ import {
 } from './dimensions';
 import { publishEvent } from '../plugins/event-bus';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
+import { getPrompt } from '../prompts';
 
 /**
  * 关系自省（Phase：多元关系）：
@@ -16,15 +17,6 @@ import { getDataGeneration, isDataGenerationCurrent } from '../data-control/gene
  * - 每 10 条新用户消息触发一次（eval_message_count 节流，惰性 fire-and-forget）；
  * - 数值由 EVENT_RULES 规则表确定性应用；分类失败保持原状态。
  */
-
-const CLASSIFY_SYSTEM_PROMPT = [
-  '你是关系观察器。分析给定的最近对话，输出 JSON：',
-  '{"events":["..."],"impression":"Aiko 对用户的一两句第一人称印象"}。',
-  'events 只能从以下标签选择：deep_share(深入分享脆弱话题), conflict(冲突或争执),',
-  'apology(道歉或修复), promise_kept(承诺被兑现), fun_interaction(有趣互动或玩梗),',
-  'ignored(用户长时间冷淡或敷衍), emotional_support(情感支持), smalltalk(日常闲聊)。',
-  '没有可识别事件时 events 为空数组。impression 基于对话内容概括，不要复述事件列表。',
-].join('\n');
 
 const EVAL_THRESHOLD = 10;
 
@@ -149,7 +141,7 @@ export async function maybeEvaluateRelationship(
   let raw: string;
   try {
     raw = await completeFn({
-      system: CLASSIFY_SYSTEM_PROMPT,
+      system: getPrompt('classify_system'),
       prompt: `最近的对话：\n${recentTranscript(handle, agentId, 12) || '（空）'}`,
     });
   } catch {

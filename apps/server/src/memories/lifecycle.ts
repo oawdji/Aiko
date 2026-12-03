@@ -5,6 +5,7 @@ import type { DbHandle } from '../db/client';
 import type { MemoryOwner } from './repository';
 import type { CompleteFn } from '../extraction/types';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
+import { getPrompt } from '../prompts';
 
 /**
  * 记忆生命周期（memory-emotion-design.md §6）：
@@ -177,13 +178,6 @@ export function maybeTriggerSummary(
   return { triggered: true, summaryId: id, messageCount: newMessages.length };
 }
 
-/** 摘要 prompt（F14）：压缩一段对话为简洁摘要，主语为「用户」。 */
-export const SUMMARY_SYSTEM_PROMPT = [
-  '你是会话摘要器。把给定的对话消息压缩为 3-5 句简洁摘要，',
-  '重点保留用户的事实、偏好、目标和事件，忽略寒暄。',
-  '直接输出摘要文本，不要任何前后缀。',
-].join('\n');
-
 /** 执行 pending/failed 摘要任务：LLM 生成失败时标 failed（可重试），成功标 ready。 */
 export function runSummaryTask(
   handle: DbHandle,
@@ -230,7 +224,7 @@ async function executeSummaryTask(
     const transcript = inRange.map((message) => `${message.role}: ${message.content}`).join('\n');
     if (!transcript) throw new Error('summary range has no complete messages');
     const text = await complete({
-      system: SUMMARY_SYSTEM_PROMPT,
+      system: getPrompt('summary_system'),
       prompt: transcript,
     });
     const content = text.trim();
