@@ -1,164 +1,96 @@
 /**
- * 像素小表情（32×32 高清版，眼 + 嘴，无脸轮廓/腮红）：
- * - 单色樱粉 #ff9ec6，32×32：5×5~6×6 大圆眼（OvO）+ 小嘴 + 情绪符号；
- * - 表情随情绪标签（currentTag）切换：happy/calm/curious/low/tense/neutral；
- * - 眨眼：闭眼横线帧（同位置塌缩），闭眼 ~180ms；
- * - 网格由生成器程序化绘制（保证 32 列行长），无头像身体/图片/徽章；
- *   盒子保留渐变描边框 + 漂浮动画。
+ * 颜文字球球（直接使用作者引擎 @aora-bot/engine，kaomoji/plain 画风）：
+ * - dot 角色 + kaomoji 画风（纯颜文字，无气泡）+ 樱粉 ink 覆盖；
+ * - 弹簧物理 / 眨眼 / 呼吸 / 注视全由引擎驱动（作者同款"灵动"来源）；
+ * - 表情随情绪标签（currentTag）映射到引擎状态；底部测试按钮手动覆盖；
+ * - 盒子保留渐变描边框 + 漂浮动画。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  createCharacter,
+  type CharacterController,
+  type CharacterState,
+} from '@aora-bot/engine';
 
-/** 单色：全部像素一律樱粉。 */
-const PINK = '#ff9ec6';
-
-const SIZE = 32;
-
-type EyeStyle = 'round' | 'arc' | 'flat' | 'droop';
-type MouthStyle = 'small' | 'smile' | 'flat' | 'o';
-
-/** 双眼区域：左眼 x=6-12，右眼 x=20-26（间距 7px），行 10-16。 */
-const EYE_Y = 10;
-const EYE_H = 7;
-const LEFT_X = 6;
-const RIGHT_X = 20;
-
-function blankGrid(): string[] {
-  return Array.from({ length: SIZE }, () => '.'.repeat(SIZE));
-}
-
-function setPixel(grid: string[], x: number, y: number, ch = 'D'): void {
-  if (x < 0 || x >= SIZE || y < 0 || y >= SIZE) return;
-  const row = grid[y]!.split('');
-  row[x] = ch;
-  grid[y] = row.join('');
-}
-
-function fillRect(grid: string[], x0: number, y0: number, w: number, h: number): void {
-  for (let y = y0; y < y0 + h; y += 1) {
-    for (let x = x0; x < x0 + w; x += 1) {
-      setPixel(grid, x, y);
-    }
-  }
-}
-
-/** 画双眼（open=true 睁眼 / false 闭眼横线）。实心方形眼，无圆角。 */
-function drawEyes(grid: string[], style: EyeStyle, open: boolean): void {
-  for (const x of [LEFT_X, RIGHT_X]) {
-    if (!open) {
-      // 闭眼：1×7 横线（眼中心行），位置与睁眼一致
-      fillRect(grid, x, EYE_Y + 3, 7, 1);
-      continue;
-    }
-    if (style === 'round' || style === 'droop') {
-      fillRect(grid, x, EYE_Y + (style === 'droop' ? 1 : 0), 7, 7);
-    } else if (style === 'arc') {
-      // 弯月眼 ^ ^：顶行收窄 5、第二行收窄 3
-      fillRect(grid, x + 1, EYE_Y, 5, 1);
-      fillRect(grid, x + 2, EYE_Y + 1, 3, 1);
-      fillRect(grid, x, EYE_Y + 2, 7, EYE_H - 2);
-    } else {
-      // flat 细长眼：7×3
-      fillRect(grid, x, EYE_Y + 2, 7, 3);
-    }
-  }
-}
-
-/** 画嘴（居中，行 ~22）。 */
-function drawMouth(grid: string[], style: MouthStyle): void {
-  if (style === 'small') fillRect(grid, 14, 22, 4, 1); // 平嘴（4×1 横线）
-  else if (style === 'smile') fillRect(grid, 12, 22, 8, 1);
-  else if (style === 'flat') fillRect(grid, 13, 22, 6, 1);
-  else fillRect(grid, 14, 21, 3, 3); // o 嘴（3×3 小圆）
-}
-
-/** 情绪符号（其余透明）。 */
-function drawSymbol(grid: string[], kind: 'star' | 'sweat' | 'tear'): void {
-  if (kind === 'star') {
-    // 右上星光（3×3 菱形）
-    fillRect(grid, 27, 3, 1, 1);
-    fillRect(grid, 26, 4, 3, 1);
-    fillRect(grid, 27, 5, 1, 1);
-  } else if (kind === 'sweat') {
-    // 右上汗滴
-    fillRect(grid, 27, 3, 2, 3);
-  } else {
-    // 左眼下方泪滴
-    fillRect(grid, 8, 18, 2, 3);
-  }
-}
-
-type ExpressionSpec = {
-  eyes: EyeStyle;
-  mouth: MouthStyle;
-  symbol?: 'star' | 'sweat' | 'tear';
+/** 我们的情绪标签 → 作者引擎状态。 */
+const STATE_BY_MOOD: Record<string, CharacterState> = {
+  neutral: 'idle',
+  happy: 'happy',
+  calm: 'humming',
+  curious: 'curious',
+  low: 'sad',
+  tense: 'alerting',
 };
 
-const SPECS: Record<string, ExpressionSpec> = {
-  neutral: { eyes: 'round', mouth: 'small' },
-  happy: { eyes: 'arc', mouth: 'smile' },
-  calm: { eyes: 'flat', mouth: 'small' },
-  curious: { eyes: 'round', mouth: 'o', symbol: 'star' },
-  low: { eyes: 'droop', mouth: 'flat', symbol: 'tear' },
-  tense: { eyes: 'flat', mouth: 'flat', symbol: 'sweat' },
-};
-
-/** 按情绪 + 睁/闭眼生成 32×32 网格。 */
-function makeGrid(mood: string, open: boolean): string[] {
-  const spec = SPECS[mood] ?? SPECS.neutral!;
-  const grid = blankGrid();
-  drawEyes(grid, spec.eyes, open);
-  drawMouth(grid, spec.mouth);
-  if (spec.symbol && open) drawSymbol(grid, spec.symbol);
-  return grid;
-}
-
-function PixelGrid({ grid }: { grid: string[] }) {
-  return (
-    <svg
-      viewBox={`0 0 ${SIZE} ${SIZE}`}
-      className="h-full w-full"
-      shapeRendering="crispEdges"
-      aria-hidden
-    >
-      {grid.flatMap((row, y) =>
-        [...row].map((ch, x) => {
-          if (ch === '.') return null;
-          return <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={PINK} />;
-        }),
-      )}
-    </svg>
-  );
-}
+/** 测试按钮顺序（与情绪标签一致）。 */
+const TEST_MOODS = ['neutral', 'happy', 'calm', 'curious', 'low', 'tense'];
 
 export function CharacterPortrait({ mood = 'neutral' }: { mood?: string }) {
-  const [blink, setBlink] = useState(false);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<CharacterController | null>(null);
+  // 测试按钮：override 手动覆盖情绪（null = 恢复跟随 currentTag）
+  const [override, setOverride] = useState<string | null>(null);
 
+  // 挂载引擎角色（自带 rAF 弹簧循环）
   useEffect(() => {
-    // 眨眼：闭眼 ~180ms，睁眼 ~3.5s
-    let timer: ReturnType<typeof setTimeout>;
-    const cycle = () => {
-      setBlink(true);
-      timer = setTimeout(() => {
-        setBlink(false);
-        timer = setTimeout(cycle, 3500);
-      }, 180);
+    if (!hostRef.current) return;
+    const controller = createCharacter(hostRef.current, {
+      shape: 'circle', // 球球（dot 角色的形状）
+      style: 'kaomoji',
+      variant: 'plain',
+      ink: { flat: '#ff9ec6' }, // 樱粉
+      state: STATE_BY_MOOD[mood] ?? 'idle',
+      autoPause: true, // 页面隐藏/视口外自动停帧
+    });
+    controllerRef.current = controller;
+    return () => {
+      controller.destroy();
+      controllerRef.current = null;
     };
-    timer = setTimeout(cycle, 3500);
-    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const grid = makeGrid(mood, !blink);
+  // 情绪（手动覆盖优先）变化时切引擎状态
+  const effectiveMood = override ?? mood;
+  useEffect(() => {
+    controllerRef.current?.update({ state: STATE_BY_MOOD[effectiveMood] ?? 'idle' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveMood]);
 
   return (
     <section
-      aria-label="Aiko 的像素表情"
-      className="aiko-portrait-frame relative mx-auto w-full shrink-0 max-w-[9rem] sm:max-w-[11rem] overflow-hidden rounded-2xl"
+      aria-label="Aiko 的颜文字球球"
+      className="aiko-portrait-frame relative mx-auto w-full shrink-0 max-w-[11rem] sm:max-w-[13rem] overflow-hidden rounded-2xl"
     >
-      <div className="aiko-portrait-float relative flex aspect-[3/4] items-center justify-center">
-        <div className="h-[64%] w-[64%]">
-          <PixelGrid grid={grid} />
-        </div>
+      <div className="aiko-portrait-float relative flex aspect-[3/4] items-center justify-center px-2">
+        <div ref={hostRef} className="h-full w-full" />
+      </div>
+      {/* 测试按钮（不影响正常情绪驱动逻辑） */}
+      <div className="flex flex-wrap justify-center gap-1 border-t border-neutral-800 px-2 pb-2 pt-1.5">
+        {TEST_MOODS.map((key) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setOverride(key)}
+            aria-label={`测试情绪 ${key}`}
+            className={`rounded px-1.5 py-0.5 text-[10px] ${
+              override === key ? 'bg-sky-600 text-white' : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'
+            }`}
+          >
+            {key}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setOverride(null)}
+          aria-label="恢复自动"
+          className={`rounded px-1.5 py-0.5 text-[10px] ${
+            override === null ? 'bg-sky-600 text-white' : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'
+          }`}
+        >
+          自动
+        </button>
       </div>
     </section>
   );

@@ -81,6 +81,9 @@ importers:
       '@aiko/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@aora-bot/engine':
+        specifier: ^0.3.0
+        version: 0.3.0
       ai:
         specifier: 7.0.166
         version: 7.0.166(zod@3.25.76)
@@ -164,6 +167,10 @@ packages:
     engines: {node: '>=22'}
     peerDependencies:
       react: ^18 || ~19.0.1 || ~19.1.2 || ^19.2.1
+
+  '@aora-bot/engine@0.3.0':
+    resolution: {integrity: sha512-GGimloisaH7+NyMKXKsTjc83lty9WntJyf0pP8F9+SWXojR1zzoNeX/DB63RVI3UO5cyGhnt/XiscmUvWyCQJA==}
+    engines: {node: '>=20'}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -2062,6 +2069,8 @@ snapshots:
       throttleit: 2.1.0
     transitivePeerDependencies:
       - zod
+
+  '@aora-bot/engine@0.3.0': {}
 
   '@babel/code-frame@7.29.7':
     dependencies:
