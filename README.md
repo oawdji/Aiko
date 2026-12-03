@@ -176,6 +176,7 @@ $env:HF_ENDPOINT = "https://hf-mirror.com"   # PowerShell
 │        ├─ state-timeline/    # 状态事件分页接口
 │        ├─ data-control/      # 数据导出与删除
 │        ├─ settings/          # LLM / 内心生活开关服务与路由（DB 优先，热生效）
+│        ├─ util/              # 惰性生成共用工具（日期边界 / LLM 补全工厂）
 │        ├─ llm/               # OpenAI 兼容 Provider（按配置键缓存）
 │        ├─ db/                # 连接层 / 全部表 schema / 迁移 / 幂等 seed
 │        └─ config/            # 服务 / LLM / 数据目录环境变量校验

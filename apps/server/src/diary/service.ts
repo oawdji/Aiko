@@ -1,17 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { generateText } from 'ai';
 import {
   DiaryListResponseSchema,
   type DiaryListResponse,
 } from '@aiko/shared';
 import type { DbHandle } from '../db/client';
 import { diaryEntries, messages, stateEvents } from '../db/schema';
-import { resolveEffectiveLlmSettings } from '../settings/service';
-import { getChatModel } from '../llm/provider';
 import { publishEvent } from '../plugins/event-bus';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 import { getPrompt } from '../prompts';
+import { createCompleteFn, CompleteFn } from '../util/llm';
+import { dayBounds, yesterdayLocalDate } from '../util/date';
 
 /**
  * 日记（虚拟人内心生活，Phase 1）：
@@ -27,28 +26,11 @@ export class DiaryNotFoundError extends Error {
   }
 }
 
-export type DiaryCompleteFn = (input: {
-  system: string;
-  prompt: string;
-}) => Promise<string>;
+export type DiaryCompleteFn = CompleteFn;
 
 export type DiaryGenerateDeps = {
-  complete?: DiaryCompleteFn;
+  complete?: CompleteFn;
 };
-
-/** 本地时区 YYYY-MM-DD（服务器运行在用户本机，本地时区即用户时区）。 */
-function localDateString(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) throw new Error(`invalid date: ${iso}`);
-  return d.toLocaleDateString('sv-SE');
-}
-
-function dayBounds(date: string): { startIso: string; endIso: string } {
-  // date 为本地 YYYY-MM-DD；构造本地零点 → ISO
-  const start = new Date(`${date}T00:00:00`);
-  const end = new Date(`${date}T23:59:59.999`);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
 
 function hasDiaryForDate(handle: DbHandle, agentId: string, date: string): boolean {
   return !!handle.db
@@ -113,26 +95,6 @@ function transcriptForDate(handle: DbHandle, agentId: string, date: string): str
   return rows.map((m) => `${m.role}: ${m.content}`).join('\n');
 }
 
-/** 默认补全：用生效 LLM 配置做一次最小生成调用。 */
-export function createDefaultDiaryComplete(handle: DbHandle): DiaryCompleteFn {
-  return async ({ system, prompt }) => {
-    const settings = resolveEffectiveLlmSettings(handle);
-    if (!settings.apiKey) {
-      throw new Error('LLM API key is not configured');
-    }
-    const result = await generateText({
-      model: getChatModel({
-        baseUrl: settings.baseUrl,
-        model: settings.model,
-        apiKey: settings.apiKey,
-      }),
-      system,
-      prompt,
-    });
-    return result.text;
-  };
-}
-
 export type EnsureDiaryResult = {
   created: boolean;
   diaryId: string | null;
@@ -164,8 +126,7 @@ export async function ensureDiaryForDate(
     ? `当天的情绪走向：愉悦度 ${mood.valence.toFixed(2)}，唤醒度 ${mood.arousal.toFixed(2)}，支配度 ${mood.dominance.toFixed(2)}。`
     : '当天没有特别的情绪波动记录。';
 
-  const complete =
-    deps.complete ?? createDefaultDiaryComplete(handle);
+  const complete = deps.complete ?? createCompleteFn(handle);
   let content: string;
   try {
     const raw = await complete({
@@ -217,9 +178,7 @@ export async function ensureYesterdayDiary(
   nowIso: string,
   deps: DiaryGenerateDeps = {},
 ): Promise<EnsureDiaryResult> {
-  const yesterday = localDateString(
-    new Date(Date.parse(nowIso) - 24 * 3600_000).toISOString(),
-  );
+  const yesterday = yesterdayLocalDate(nowIso);
   const result = await ensureDiaryForDate(handle, agentId, yesterday, nowIso, deps);
   if (result.reason === 'llm-failed') {
     console.warn('[diary] yesterday diary generation failed, will retry next bootstrap');

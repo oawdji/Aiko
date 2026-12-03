@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { generateText } from 'ai';
 import {
   type DreamDetailResponse,
   type DreamListQuery,
@@ -10,11 +9,11 @@ import { LOCAL_USER_ID } from '@aiko/shared';
 import type { DbHandle } from '../db/client';
 import { composePersonaSystem } from '../persona/compose';
 import { dreams, memories, stateEvents, messages } from '../db/schema';
-import { resolveEffectiveLlmSettings } from '../settings/service';
-import { getChatModel } from '../llm/provider';
 import { publishEvent } from '../plugins/event-bus';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 import { getPrompt } from '../prompts';
+import { createCompleteFn, type CompleteFn } from '../util/llm';
+import { dayBounds, yesterdayLocalDate } from '../util/date';
 
 /**
  * 梦境（bookshelf-dream-design.md Phase C）：
@@ -33,13 +32,10 @@ export class DreamNotFoundError extends Error {
   }
 }
 
-export type DreamCompleteFn = (input: {
-  system: string;
-  prompt: string;
-}) => Promise<string>;
+export type DreamCompleteFn = CompleteFn;
 
 export type DreamGenerateDeps = {
-  complete?: DreamCompleteFn;
+  complete?: CompleteFn;
   /** 掷骰注入（测试用）；默认 Math.random。 */
   random?: () => number;
 };
@@ -56,19 +52,6 @@ export type EnsureDreamResult = {
     | 'llm-failed'
     | 'data-reset';
 };
-
-/** 本地时区 YYYY-MM-DD（服务器运行在用户本机）。 */
-function localDateString(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) throw new Error(`invalid date: ${iso}`);
-  return d.toLocaleDateString('sv-SE');
-}
-
-function dayBounds(date: string): { startIso: string; endIso: string } {
-  const start = new Date(`${date}T00:00:00`);
-  const end = new Date(`${date}T23:59:59.999`);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
 
 function hasDreamForDate(handle: DbHandle, agentId: string, date: string): boolean {
   return !!handle.db
@@ -153,26 +136,6 @@ function pickDreamMaterials(
   return picked;
 }
 
-/** 默认补全：用生效 LLM 配置做一次最小生成调用。 */
-export function createDefaultDreamComplete(handle: DbHandle): DreamCompleteFn {
-  return async ({ system, prompt }) => {
-    const settings = resolveEffectiveLlmSettings(handle);
-    if (!settings.apiKey) {
-      throw new Error('LLM API key is not configured');
-    }
-    const result = await generateText({
-      model: getChatModel({
-        baseUrl: settings.baseUrl,
-        model: settings.model,
-        apiKey: settings.apiKey,
-      }),
-      system,
-      prompt,
-    });
-    return result.text;
-  };
-}
-
 /**
  * 惰性补写指定日期（默认昨天）的梦。幂等；掷骰未中返回 dice-skipped，
  * LLM 失败返回 llm-failed（不落库，下次 bootstrap 重试）。
@@ -212,7 +175,7 @@ export async function ensureDreamForDate(
   }
 
   const mood = moodSnapshotForDate(handle, agentId, date);
-  const complete = deps.complete ?? createDefaultDreamComplete(handle);
+  const complete = deps.complete ?? createCompleteFn(handle);
   let content: string;
   try {
     const raw = await complete({
@@ -264,7 +227,7 @@ export async function ensureYesterdayDream(
   nowIso: string,
   deps: DreamGenerateDeps = {},
 ): Promise<EnsureDreamResult> {
-  const yesterday = localDateString(new Date(Date.parse(nowIso) - 24 * 3600_000).toISOString());
+  const yesterday = yesterdayLocalDate(nowIso);
   try {
     const result = await ensureDreamForDate(handle, agentId, yesterday, nowIso, deps);
     if (result.created) {
