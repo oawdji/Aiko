@@ -186,6 +186,7 @@ $env:HF_ENDPOINT = "https://hf-mirror.com"   # PowerShell
 │  ├─ embedding/               # bge-base-zh embedding 封装（惰性加载，CPU 即可）
 │  └─ retrieval/               # SQLite 向量存储 / 对话切片 / 检索组装 / JSON CLI
 ├─ plugins/                    # 外部插件目录（plugin.json 清单，AIKO_PLUGINS_DIR 可覆盖）
+│  └─ aiko-bookshelf/          # 书架插件：index.mjs（路由/数据访问）+ lib/parsing.mjs（解析切块）+ lib/generation.mjs（LLM 生成，依赖注入）
 ├─ data/                       # 本地 SQLite 数据（不入库）
 └─ docs/                       # 活文档（API 契约 / 数据库 / 人格种子）；历史设计文档在 docs/archive/
 
