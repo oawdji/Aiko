@@ -15,9 +15,8 @@ import {
 import { getChatModel } from '../llm/provider';
 import { resolveEffectiveLlmSettings } from '../settings/service';
 import type { DbHandle } from '../db/client';
+import { composePersonaSystem } from '../persona/compose';
 import { getActivePersona } from '../persona/repository';
-import { getPrompt } from '../prompts';
-import { renderPersonaStyleSection } from '../persona/render';
 import { looksLikeStyleAdjustment } from '../persona/intent';
 import { agents, conversations, messages, stateEvents } from '../db/schema';
 import { type PromptMessage } from './recent-window';
@@ -89,7 +88,8 @@ export type PersistedUserMessage = {
 
 export type ChatStateEventData = {
   id: string;
-  triggerMessageId: string;
+  /** user_message/assistant_message 必填；time_decay/manual/chapter_finished 为 null。 */
+  triggerMessageId: string | null;
   before: AgentEmotionState;
   delta: AgentEmotionState;
   after: AgentEmotionState;
@@ -229,7 +229,10 @@ export function applyStateEvent(
   params: {
     agentId: string;
     conversationId: string;
-    triggerMessageId: string;
+    /** user_message/assistant_message 必填；time_decay/manual/chapter_finished 可为 null。 */
+    triggerMessageId: string | null;
+    /** 事件来源；章节读完等插件事件传 'chapter_finished'。 */
+    source?: 'user_message' | 'assistant_message' | 'time_decay' | 'manual' | 'chapter_finished';
     extraction: EmotionExtraction;
     now: string;
   },
@@ -260,7 +263,7 @@ export function applyStateEvent(
         agentId: params.agentId,
         conversationId: params.conversationId,
         triggerMessageId: params.triggerMessageId,
-        source: 'user_message',
+        source: params.source ?? 'user_message',
         ruleVersion: EMOTION_EXTRACTION_VERSION,
         beforeValence: before.valence,
         beforeArousal: before.arousal,
@@ -549,13 +552,8 @@ export async function runChatPipeline(
     semanticHits,
   });
 
-  // P1: 注入用户确认的表达风格配置（persona_versions active 版本；读取失败降级为仅锚点）。
-  // 人格内核（锚点 + 风格）不开放插件化——这是安全边界。
-  const activePersona = getActivePersona(handle, persisted.agentId);
-  const systemParts = [getPrompt('persona_core_md')];
-  if (activePersona) {
-    systemParts.push(renderPersonaStyleSection(activePersona.evolvable, activePersona.version));
-  }
+  // P1: 人格内核 + 用户确认的表达风格配置（与主动消息、书架插件共用同一来源）。
+  const systemParts = [composePersonaSystem(handle, persisted.agentId)];
   systemParts.push(...contributions);
   const prompt = {
     system: systemParts.filter((part) => part.length > 0).join('\n\n'),
@@ -596,6 +594,7 @@ export async function runChatPipeline(
 
   // F36 调试模式：仅在 app_settings.debug_mode 开启时写入 Prompt 快照
   if (isDebugModeEnabled(handle)) {
+    const activePersona = getActivePersona(handle, persisted.agentId);
     try {
       handle.db.insert(promptSnapshots).values({
         id: `snap_${randomUUID()}`,

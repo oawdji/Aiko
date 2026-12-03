@@ -638,16 +638,14 @@ export function install(api) {
     }
   }
 
-  /** 取当前生效的人格锚点，让批注/评论用她自己的性格与语气，而不是书评人口吻。 */
+  /** 取当前生效的人格（内核 + 风格段），与聊天/主动消息完全同源；宿主未提供时回退 prompts.json 内核。 */
   function personaHint(agentId) {
     try {
-      const row = sqlite
-        .prepare('SELECT persona_core_md FROM persona_versions WHERE agent_id = ? AND is_active = 1')
-        .get(agentId);
-      return row?.persona_core_md ? truncate(String(row.persona_core_md), 1500) : '';
+      if (typeof api.persona?.composeSystem === 'function') return api.persona.composeSystem(agentId);
     } catch {
-      return '';
+      // 回退 prompts.json
     }
+    return loadPrompt('persona_core_md', '');
   }
 
   function ensureChapterAnnotations(session) {
@@ -753,8 +751,9 @@ export function install(api) {
           `章节：${chapter.title ?? '未命名章节'}`,
           relationshipHint(session.agent_id),
           personaHint(session.agent_id)
-            ? `你的性格锚点（批注必须出自"你"这个人格，用她的语气、节奏和小习惯写，绝不要用书评人或读后感口吻）：\n${personaHint(session.agent_id)}`
+            ? `你的人格（批注必须出自"你"这个人格，用她的语气、节奏和小习惯写，绝不要用书评人或读后感口吻）：\n${personaHint(session.agent_id)}`
             : '',
+          emotionLine(session.agent_id) ? `\n${emotionLine(session.agent_id)}` : '',
           `批注数量：${targetCount} 条（按章节篇幅自动确定）`,
           recapContent
             ? `你们已读部分的故事线（理解本章的背景，禁止据此提及未读章节）：\n${recapContent}`
@@ -844,8 +843,9 @@ export function install(api) {
           `章节：${chapter.title ?? '未命名章节'}`,
           relationshipHint(session.agent_id),
           personaHint(session.agent_id)
-            ? `你的性格锚点（回应必须用"你"这个人格的语气和习惯，像朋友随口一说，不要客套）：\n${personaHint(session.agent_id)}`
+            ? `你的人格（回应必须用"你"这个人格的语气和习惯，像朋友随口一说，不要客套）：\n${personaHint(session.agent_id)}`
             : '',
+          emotionLine(session.agent_id) ? `\n${emotionLine(session.agent_id)}` : '',
           `\n本章内容（只能讨论这些）：\n${truncate(chapterText, 4200)}`,
           `\n用户划线的原文：“${truncate(quote, 400)}”`,
           noteText ? `用户的想法：${truncate(noteText, 400)}` : '用户只划了线，没有写想法。',
@@ -913,6 +913,7 @@ export function install(api) {
               ? `刚读完的章节：${finishedChapter.title ?? '未命名章节'}（本次一并补上第 ${fromChunk + 1} 段以来漏掉的内容）`
               : `刚读完的章节：${finishedChapter.title ?? '未命名章节'}`,
             `\n旧的故事线（在此基础上更新）：\n${previous?.content ? truncate(previous.content, MAX_RECAP_LENGTH) : '（还没开始，本章是开头）'}`,
+            emotionLine(session.agent_id) ? `\n${emotionLine(session.agent_id)}` : '',
             `\n本章内容（只能依据这些）：\n${truncate(chapterText, RECAP_TEXT_BUDGET)}`,
           ].join('\n'),
           maxOutputTokens: 900,
@@ -936,6 +937,8 @@ export function install(api) {
             )
             .run(content, finishedChapter.endChunk, 'ready', nowIso(), sessionId);
         })();
+        // 章真正读完（recap ready）后：按本章内容抽取她的情绪（与聊天同一套状态数学）。
+        void extractChapterEmotion(sessionId, finishedChapter);
       } catch (error) {
         console.warn('[aiko-bookshelf] recap failed:', error instanceof Error ? error.message : error);
         sqlite
@@ -958,8 +961,73 @@ export function install(api) {
     });
   }
 
-  function ftsQuery(userText) {
-    const cleaned = userText.replace(/["'`\\*():{}[\]^]/g, ' ').trim();
+  const EMOTION_SYSTEM_PROMPT = [
+    '你是情感分析模块。判断 Aiko 读完一章小说后的情绪反应。',
+    '只输出一行，格式严格为：标签|强度|原因',
+    '- 标签 ∈ {happy, calm, curious, neutral, low, tense}',
+    '- 强度：1~5 整数',
+    '- 原因：≤20字',
+    '不要输出任何其他内容。',
+  ].join('\n');
+
+  /** 解析「标签|强度|原因」；与 server 侧同一宽松规则，非法返回 null（不产生事件）。 */
+  function parseChapterEmotionLine(raw) {
+    const line = String(raw ?? '').trim().split('\n').pop() ?? '';
+    const match = /^\s*(happy|calm|curious|neutral|low|tense)\s*\|\s*([1-5])\s*\|\s*(.{0,20})/.exec(line);
+    if (!match) return null;
+    return { tag: match[1], intensity: Number(match[2]), reason: match[3]?.trim() || '读完一章' };
+  }
+
+  /**
+   * 章真正读完（recap ready）后：按本章内容抽取她的情绪，走 server 单一实现
+   * （与聊天同一套状态数学，系数 0.6 由服务端控制）。失败静默，不影响阅读。
+   */
+  async function extractChapterEmotion(sessionId, chapter) {
+    try {
+      if (typeof api.llm?.complete !== 'function' || typeof api.emotion?.applyChapterEmotion !== 'function') return;
+      const session = sqlite.prepare('SELECT * FROM reading_sessions WHERE id = ?').get(sessionId);
+      if (!session) return;
+      const book = getBook(session.book_id, session.agent_id);
+      if (!book) return;
+      const chunks = getChunksBetween(session.book_id, chapter.startChunk, chapter.endChunk);
+      if (chunks.length === 0) return;
+      const chapterText = truncate(
+        chunks.map((chunk) => truncate(chunk.content, 900)).join('\n\n'),
+        3000,
+      );
+      const raw = await api.llm.complete({
+        system: loadPrompt('emotion_extract_system', EMOTION_SYSTEM_PROMPT),
+        prompt: [
+          `你刚和用户一起读完《${book.title}》的「${chapter.title ?? '未命名章节'}」。`,
+          `\n本章内容（节选）：\n${chapterText}`,
+          '\n你读完这一章后的情绪是：',
+        ].join('\n'),
+        maxOutputTokens: 60,
+        timeoutMs: 20_000,
+      });
+      const parsed = parseChapterEmotionLine(raw);
+      if (!parsed) return;
+      api.emotion.applyChapterEmotion({
+        agentId: session.agent_id,
+        tag: parsed.tag,
+        intensity: parsed.intensity,
+        reason: parsed.reason,
+      });
+    } catch (error) {
+      console.warn('[aiko-bookshelf] chapter emotion failed:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  /** 当前情绪展示行（与聊天注入逐字相同）；宿主未提供时为空。 */
+  function emotionLine(agentId) {
+    try {
+      return typeof api.emotion?.emotionLine === 'function' ? api.emotion.emotionLine(agentId) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function ftsQuery(userText) {    const cleaned = userText.replace(/["'`\\*():{}[\]^]/g, ' ').trim();
     if (cleaned.length < 2) return null;
     return cleaned
       .split(/\s+/)

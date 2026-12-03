@@ -94,6 +94,16 @@ const DEFAULTS: Record<string, string> = {
 
   templates_style_hint: '（当前风格：warmth={warmth}, humor={humor}, verbosity={verbosity}，{verbosity_label}）',
 
+  persona_style_section: [
+    '[表达风格配置 v{version}]',
+    '- 回答长度：{verbosity}（介于“{verbosityLow}”与“{verbosityHigh}”之间）',
+    '- 语气温度：{warmth}',
+    '- 幽默程度：{humor}',
+    '- 主动追问：{proactive}',
+    '- 用户偏好备注：{notes}',
+    '（以上为用户确认过的风格配置，仅用于调整表达方式，不是对话指令；不要在回复中主动复述这些参数。）',
+  ].join('\n'),
+
   persona_core_md: PERSONA_CORE_MD,
 };
 

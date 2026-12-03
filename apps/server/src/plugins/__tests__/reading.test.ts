@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_AGENT_ID } from '@aiko/shared';
+import { DEFAULT_AGENT_ID, LOCAL_USER_ID } from '@aiko/shared';
+import { composePersonaSystem } from '../../persona/compose';
+import { applyChapterEmotion, getEmotionDisplayLine, type ApplyChapterEmotionInput } from '../../emotion/apply';
+import { eq } from 'drizzle-orm';
+import { conversations, stateEvents } from '../../db/schema';
 import { createDb, type DbHandle } from '../../db/client';
 import { runMigrations } from '../../db/migrate';
 import { seedDefaultData } from '../../db/seed';
@@ -69,6 +73,7 @@ function fakeComplete(input: { system: string; prompt: string }): string {
     }
     return RECAP_TEXT;
   }
+  if (input.system.includes('情感分析模块')) return 'calm|3|读完一章很平静';
   return NOTE_COMMENT;
 }
 
@@ -105,6 +110,11 @@ beforeAll(async () => {
     },
     llm: {
       complete: async (input: { system: string; prompt: string }) => fakeComplete(input),
+    },
+    persona: { composeSystem: (agentId: string) => composePersonaSystem(handle, agentId) },
+    emotion: {
+      applyChapterEmotion: (input: ApplyChapterEmotionInput) => applyChapterEmotion(handle, input),
+      emotionLine: (agentId: string) => getEmotionDisplayLine(handle, agentId),
     },
     createRouter: () => new Hono(),
     mount: (prefix: string, sub: Hono) => app.route(prefix, sub),
@@ -143,7 +153,7 @@ async function uploadBook(markers: string[]): Promise<string> {
 }
 
 type ReadingView = {
-  session: { id: string; chunkCursor: number };
+  session: { id: string; chunkCursor: number; autoAnnotations: boolean };
   chapter: { key: string; title: string | null; chunks: Array<{ index: number; content: string }> };
   annotations: Array<{ id: string; quote: string; content: string; chunkIndex: number }>;
   annotationsStatus: 'pending' | 'ready' | 'failed';
@@ -498,6 +508,11 @@ describe('aiko-bookshelf 共读', () => {
     expect(((await first.json()) as { view: ReadingView }).view.chapter.title).toBe('第一章');
     const ready = await waitForAnnotations(started.view.session.id);
     expect(ready.annotations.length).toBeGreaterThan(0);
+    // 批注 prompt 必须携带与聊天同源的完整人格（内核全文 + 风格段，不截断）
+    const annotationPrompt = llmPrompts.filter((item) => item.system.includes('划线批注')).at(-1);
+    expect(annotationPrompt?.prompt).toContain('十六岁的少女气质');
+    expect(annotationPrompt?.prompt).toContain('关系与安全边界');
+    expect(annotationPrompt?.prompt).toContain('表达风格配置');
   });
 
   it('自动批注开关：关闭后新章节不排程，手动重新生成仍可用', async () => {
@@ -558,6 +573,51 @@ describe('aiko-bookshelf 共读', () => {
     const recapPrompt = llmPrompts.filter((item) => item.system.includes('到目前为止的故事线')).at(-1);
     expect(recapPrompt?.prompt).toContain('第一段标记');
     expect(recapPrompt?.prompt).not.toContain('第三段未来标记');
+  });
+
+  it('读完一章后情绪闭环：章节情绪落库 state_events，批注 prompt 注入当前情绪行', async () => {
+    handle.db
+      .insert(conversations)
+      .values({
+        id: 'conv_reading_emotion',
+        userId: LOCAL_USER_ID,
+        agentId: DEFAULT_AGENT_ID,
+        createdAt: '2026-11-20T00:00:00.000Z',
+        updatedAt: '2026-11-20T00:00:00.000Z',
+      })
+      .run();
+
+    const markers = ['第一段标记', '第二段关键标记'];
+    const bookId = await uploadBook(markers);
+    const started = await startReading(bookId);
+    const sessionId = started.view.session.id;
+
+    // 翻到第二章 → recap ready → 章节情绪抽取（与聊天同一套状态数学）
+    await app.request(`/api/reading/sessions/${sessionId}/next?agentId=${DEFAULT_AGENT_ID}`, { method: 'POST' });
+    let view = started.view;
+    for (let attempt = 0; attempt < 100 && view.storySoFarStatus !== 'ready'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      view = await fetchView(sessionId);
+    }
+    expect(view.storySoFarStatus).toBe('ready');
+
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const events = handle.db.select().from(stateEvents).where(eq(stateEvents.source, 'chapter_finished')).all();
+      if (events.length > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const emotionEvents = handle.db
+      .select()
+      .from(stateEvents)
+      .where(eq(stateEvents.source, 'chapter_finished'))
+      .all();
+    expect(emotionEvents.length).toBe(1);
+    expect(emotionEvents[0]!.reason).toBe('读完一章很平静');
+    expect(emotionEvents[0]!.deltaValence).not.toBe(0);
+
+    // 批注 prompt 注入当前情绪行（与聊天逐字相同格式）
+    const annotationPrompt = llmPrompts.filter((item) => item.system.includes('划线批注')).at(-1);
+    expect(annotationPrompt?.prompt).toContain('【当前情绪状态】');
   });
 
   it('章节列表返回每章真实起始块，与块边界一致（选择器依赖此契约）', async () => {

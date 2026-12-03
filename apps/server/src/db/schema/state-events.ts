@@ -45,7 +45,7 @@ export const stateEvents = sqliteTable(
   (t) => [
     check(
       'state_events_source_enum',
-      sql`${t.source} IN ('user_message', 'assistant_message', 'time_decay', 'manual')`,
+      sql`${t.source} IN ('user_message', 'assistant_message', 'time_decay', 'manual', 'chapter_finished')`,
     ),
     check(
       'state_events_before_valence_range',

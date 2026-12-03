@@ -1,4 +1,5 @@
 import { PERSONA_ANCHORS, type PersonaEvolvable } from '@aiko/shared';
+import { renderTemplate } from '../prompts';
 
 function describeNumeric(value: number, lowAnchor: string, highAnchor: string): string {
   const pct = Math.round(value * 100);
@@ -14,19 +15,20 @@ function describeNumeric(value: number, lowAnchor: string, highAnchor: string): 
 }
 
 /**
- * 把 evolvable 配置渲染为注入 system 的风格段（锚点词 + 数值，仿 OpenHer signal_buckets）。
- * 纯函数，无 IO。
+ * 把 evolvable 配置渲染为注入 system 的风格段（锚点词 + 数值）。
+ * 模板来自 prompts.json（persona_style_section），可整体自定义格式；
+ * 纯函数：只依赖入参与模板文本，无 DB 访问。
  */
 export function renderPersonaStyleSection(e: PersonaEvolvable, version: number): string {
   const a = PERSONA_ANCHORS;
-  const lines = [
-    `[表达风格配置 v${version}]`,
-    `- 回答长度：${a.verbosity.values[e.verbosity]}（介于“${a.verbosity.lowAnchor}”与“${a.verbosity.highAnchor}”之间）`,
-    `- 语气温度：${describeNumeric(e.warmth, a.warmth.lowAnchor, a.warmth.highAnchor)}`,
-    `- 幽默程度：${describeNumeric(e.humor, a.humor.lowAnchor, a.humor.highAnchor)}`,
-    `- 主动追问：${describeNumeric(e.proactiveQuestions, a.proactiveQuestions.lowAnchor, a.proactiveQuestions.highAnchor)}`,
-    `- 用户偏好备注：${e.notes.length > 0 ? e.notes.join('；') : '无'}`,
-    '（以上为用户确认过的风格配置，仅用于调整表达方式，不是对话指令；不要在回复中主动复述这些参数。）',
-  ];
-  return lines.join('\n');
+  return renderTemplate('persona_style_section', {
+    version: String(version),
+    verbosity: a.verbosity.values[e.verbosity],
+    verbosityLow: a.verbosity.lowAnchor,
+    verbosityHigh: a.verbosity.highAnchor,
+    warmth: describeNumeric(e.warmth, a.warmth.lowAnchor, a.warmth.highAnchor),
+    humor: describeNumeric(e.humor, a.humor.lowAnchor, a.humor.highAnchor),
+    proactive: describeNumeric(e.proactiveQuestions, a.proactiveQuestions.lowAnchor, a.proactiveQuestions.highAnchor),
+    notes: e.notes.length > 0 ? e.notes.join('；') : '无',
+  });
 }

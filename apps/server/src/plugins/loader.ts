@@ -25,6 +25,12 @@ import { generateText } from 'ai';
 import type { DbHandle } from '../db/client';
 import { resolveEffectiveLlmSettings } from '../settings/service';
 import { getChatModel } from '../llm/provider';
+import { composePersonaSystem } from '../persona/compose';
+import {
+  applyChapterEmotion,
+  getEmotionDisplayLine,
+  type ApplyChapterEmotionInput,
+} from '../emotion/apply';
 
 type PluginApp = { route(path: string, sub: unknown): unknown };
 
@@ -65,6 +71,15 @@ export type PluginHostApi = {
   };
   /** 宿主扩展：数据库句柄 / 数据目录 / 路由挂载 */
   db: DbHandle;
+  /** 人格装配：内核 + 激活版本风格段，与聊天/主动消息完全同源。 */
+  persona: {
+    composeSystem(agentId: string): string;
+  };
+  /** 情绪闭环：章节情绪落库（与聊天同一套状态数学）+ 当前情绪展示行。 */
+  emotion: {
+    applyChapterEmotion(input: ApplyChapterEmotionInput): unknown;
+    emotionLine(agentId: string): string;
+  };
   dataDir: string;
   createRouter(): Hono;
   mount(path: string, sub: PluginApp): void;
@@ -173,6 +188,11 @@ async function loadOnePluginDir(
         memory: { getSharedMemoryClient },
         llm: { complete: (input) => completeWithConfiguredLlm(db, input) },
         db,
+        persona: { composeSystem: (agentId) => composePersonaSystem(db, agentId) },
+        emotion: {
+          applyChapterEmotion: (input: ApplyChapterEmotionInput) => applyChapterEmotion(db, input),
+          emotionLine: (agentId) => getEmotionDisplayLine(db, agentId),
+        },
         dataDir: loadDbConfig(process.env).dataDir,
         createRouter: () => new Hono(),
         mount: (path: string, sub: { route(path: string, handler: unknown): unknown }) => {

@@ -1,11 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { LOCAL_USER_ID, type ProactiveEvaluateResponse } from '@aiko/shared';
-import { PERSONA_CORE_MD } from '../db/generated/persona-core';
 import { conversations, messages } from '../db/schema';
 import type { DbHandle } from '../db/client';
-import { getActivePersona } from '../persona/repository';
-import { renderPersonaStyleSection } from '../persona/render';
+import { composePersonaSystem } from '../persona/compose';
 import {
   createDefaultPersonaComplete,
   type PersonaCompleteFn,
@@ -93,12 +91,8 @@ export async function evaluateProactive(
     return { send: false, reason: 'no_strategy', message: null };
   }
 
-  // 人格装配：与正常聊天同一套锚点 + 风格段（读取失败降级为仅锚点）
-  const active = getActivePersona(handle, input.agentId);
-  const systemParts = [PERSONA_CORE_MD];
-  if (active) {
-    systemParts.push(renderPersonaStyleSection(active.evolvable, active.version));
-  }
+  // 人格装配：与正常聊天、书架批注共用同一来源
+  const systemParts = [composePersonaSystem(handle, input.agentId)];
   systemParts.push(proactiveInstructions());
 
   const prompt =
