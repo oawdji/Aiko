@@ -29,6 +29,7 @@ import { composePersonaSystem } from '../persona/compose';
 import {
   applyChapterEmotion,
   getEmotionDisplayLine,
+  parseChapterEmotion,
   type ApplyChapterEmotionInput,
 } from '../emotion/apply';
 
@@ -75,10 +76,11 @@ export type PluginHostApi = {
   persona: {
     composeSystem(agentId: string): string;
   };
-  /** 情绪闭环：章节情绪落库（与聊天同一套状态数学）+ 当前情绪展示行。 */
+  /** 情绪闭环：章节情绪落库（与聊天同一套状态数学）+ 当前情绪展示行 + 解析（与 server 单一实现）。 */
   emotion: {
     applyChapterEmotion(input: ApplyChapterEmotionInput): unknown;
     emotionLine(agentId: string): string;
+    parseChapterEmotion(raw: string): { tag: string; intensity: number; reason: string } | null;
   };
   dataDir: string;
   createRouter(): Hono;
@@ -192,6 +194,7 @@ async function loadOnePluginDir(
         emotion: {
           applyChapterEmotion: (input: ApplyChapterEmotionInput) => applyChapterEmotion(db, input),
           emotionLine: (agentId) => getEmotionDisplayLine(db, agentId),
+          parseChapterEmotion: (raw: string) => parseChapterEmotion(raw),
         },
         dataDir: loadDbConfig(process.env).dataDir,
         createRouter: () => new Hono(),

@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_AGENT_ID, LOCAL_USER_ID } from '@aiko/shared';
 import { composePersonaSystem } from '../../persona/compose';
-import { applyChapterEmotion, getEmotionDisplayLine, type ApplyChapterEmotionInput } from '../../emotion/apply';
+import { applyChapterEmotion, getEmotionDisplayLine, parseChapterEmotion, type ApplyChapterEmotionInput } from '../../emotion/apply';
 import { eq } from 'drizzle-orm';
 import { conversations, stateEvents } from '../../db/schema';
 import { createDb, type DbHandle } from '../../db/client';
@@ -115,6 +115,7 @@ beforeAll(async () => {
     emotion: {
       applyChapterEmotion: (input: ApplyChapterEmotionInput) => applyChapterEmotion(handle, input),
       emotionLine: (agentId: string) => getEmotionDisplayLine(handle, agentId),
+      parseChapterEmotion: (raw: string) => parseChapterEmotion(raw),
     },
     createRouter: () => new Hono(),
     mount: (prefix: string, sub: Hono) => app.route(prefix, sub),
