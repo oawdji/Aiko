@@ -499,7 +499,7 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
             关闭
           </button>
         </div>
-        <CharacterPortrait displayName={bootstrap.agent.displayName} />
+        <CharacterPortrait mood={bootstrap.agent.currentTag} />
         <StatusPanel agentId={bootstrap.agent.id} conversationId={session.id} />
         <StatusTimeline agentId={bootstrap.agent.id} />
         <DevChecklist />

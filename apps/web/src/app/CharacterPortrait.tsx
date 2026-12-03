@@ -1,94 +1,165 @@
-import { useState } from 'react';
+/**
+ * 像素小表情（32×32 高清版，眼 + 嘴，无脸轮廓/腮红）：
+ * - 单色樱粉 #ff9ec6，32×32：5×5~6×6 大圆眼（OvO）+ 小嘴 + 情绪符号；
+ * - 表情随情绪标签（currentTag）切换：happy/calm/curious/low/tense/neutral；
+ * - 眨眼：闭眼横线帧（同位置塌缩），闭眼 ~180ms；
+ * - 网格由生成器程序化绘制（保证 32 列行长），无头像身体/图片/徽章；
+ *   盒子保留渐变描边框 + 漂浮动画。
+ */
 
-/** 立绘图片路径：把图片放到 apps/web/public/portrait.png 即可生效。 */
-const PORTRAIT_SRC = '/portrait.png';
+import { useEffect, useState } from 'react';
 
-/** 占位剪影：抽象的二次元少女侧影（双马尾 + 呆毛 + 星光），纯 SVG 无外部资源。 */
-function Silhouette() {
+/** 单色：全部像素一律樱粉。 */
+const PINK = '#ff9ec6';
+
+const SIZE = 32;
+
+type EyeStyle = 'round' | 'arc' | 'flat' | 'droop';
+type MouthStyle = 'small' | 'smile' | 'flat' | 'o';
+
+/** 双眼区域：左眼 x=6-12，右眼 x=20-26（间距 7px），行 10-16。 */
+const EYE_Y = 10;
+const EYE_H = 7;
+const LEFT_X = 6;
+const RIGHT_X = 20;
+
+function blankGrid(): string[] {
+  return Array.from({ length: SIZE }, () => '.'.repeat(SIZE));
+}
+
+function setPixel(grid: string[], x: number, y: number, ch = 'D'): void {
+  if (x < 0 || x >= SIZE || y < 0 || y >= SIZE) return;
+  const row = grid[y]!.split('');
+  row[x] = ch;
+  grid[y] = row.join('');
+}
+
+function fillRect(grid: string[], x0: number, y0: number, w: number, h: number): void {
+  for (let y = y0; y < y0 + h; y += 1) {
+    for (let x = x0; x < x0 + w; x += 1) {
+      setPixel(grid, x, y);
+    }
+  }
+}
+
+/** 画双眼（open=true 睁眼 / false 闭眼横线）。实心方形眼，无圆角。 */
+function drawEyes(grid: string[], style: EyeStyle, open: boolean): void {
+  for (const x of [LEFT_X, RIGHT_X]) {
+    if (!open) {
+      // 闭眼：1×7 横线（眼中心行），位置与睁眼一致
+      fillRect(grid, x, EYE_Y + 3, 7, 1);
+      continue;
+    }
+    if (style === 'round' || style === 'droop') {
+      fillRect(grid, x, EYE_Y + (style === 'droop' ? 1 : 0), 7, 7);
+    } else if (style === 'arc') {
+      // 弯月眼 ^ ^：顶行收窄 5、第二行收窄 3
+      fillRect(grid, x + 1, EYE_Y, 5, 1);
+      fillRect(grid, x + 2, EYE_Y + 1, 3, 1);
+      fillRect(grid, x, EYE_Y + 2, 7, EYE_H - 2);
+    } else {
+      // flat 细长眼：7×3
+      fillRect(grid, x, EYE_Y + 2, 7, 3);
+    }
+  }
+}
+
+/** 画嘴（居中，行 ~22）。 */
+function drawMouth(grid: string[], style: MouthStyle): void {
+  if (style === 'small') fillRect(grid, 14, 22, 4, 1); // 平嘴（4×1 横线）
+  else if (style === 'smile') fillRect(grid, 12, 22, 8, 1);
+  else if (style === 'flat') fillRect(grid, 13, 22, 6, 1);
+  else fillRect(grid, 14, 21, 3, 3); // o 嘴（3×3 小圆）
+}
+
+/** 情绪符号（其余透明）。 */
+function drawSymbol(grid: string[], kind: 'star' | 'sweat' | 'tear'): void {
+  if (kind === 'star') {
+    // 右上星光（3×3 菱形）
+    fillRect(grid, 27, 3, 1, 1);
+    fillRect(grid, 26, 4, 3, 1);
+    fillRect(grid, 27, 5, 1, 1);
+  } else if (kind === 'sweat') {
+    // 右上汗滴
+    fillRect(grid, 27, 3, 2, 3);
+  } else {
+    // 左眼下方泪滴
+    fillRect(grid, 8, 18, 2, 3);
+  }
+}
+
+type ExpressionSpec = {
+  eyes: EyeStyle;
+  mouth: MouthStyle;
+  symbol?: 'star' | 'sweat' | 'tear';
+};
+
+const SPECS: Record<string, ExpressionSpec> = {
+  neutral: { eyes: 'round', mouth: 'small' },
+  happy: { eyes: 'arc', mouth: 'smile' },
+  calm: { eyes: 'flat', mouth: 'small' },
+  curious: { eyes: 'round', mouth: 'o', symbol: 'star' },
+  low: { eyes: 'droop', mouth: 'flat', symbol: 'tear' },
+  tense: { eyes: 'flat', mouth: 'flat', symbol: 'sweat' },
+};
+
+/** 按情绪 + 睁/闭眼生成 32×32 网格。 */
+function makeGrid(mood: string, open: boolean): string[] {
+  const spec = SPECS[mood] ?? SPECS.neutral!;
+  const grid = blankGrid();
+  drawEyes(grid, spec.eyes, open);
+  drawMouth(grid, spec.mouth);
+  if (spec.symbol && open) drawSymbol(grid, spec.symbol);
+  return grid;
+}
+
+function PixelGrid({ grid }: { grid: string[] }) {
   return (
-    <svg viewBox="0 0 160 200" className="w-3/5" aria-hidden>
-      <defs>
-        <linearGradient id="aiko-silhouette" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#ff9ec6" stopOpacity="0.85" />
-          <stop offset="0.55" stopColor="#b8a6ff" stopOpacity="0.8" />
-          <stop offset="1" stopColor="#7ee9f5" stopOpacity="0.8" />
-        </linearGradient>
-        <radialGradient id="aiko-glow" cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0" stopColor="#b8a6ff" stopOpacity="0.45" />
-          <stop offset="1" stopColor="#b8a6ff" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <ellipse cx="80" cy="98" rx="74" ry="82" fill="url(#aiko-glow)" />
-      <ellipse
-        cx="30"
-        cy="112"
-        rx="14"
-        ry="34"
-        fill="url(#aiko-silhouette)"
-        transform="rotate(-14 30 112)"
-      />
-      <ellipse
-        cx="130"
-        cy="112"
-        rx="14"
-        ry="34"
-        fill="url(#aiko-silhouette)"
-        transform="rotate(14 130 112)"
-      />
-      <circle cx="80" cy="72" r="34" fill="url(#aiko-silhouette)" />
-      <path
-        d="M28 200 C28 152 50 130 80 130 C110 130 132 152 132 200 Z"
-        fill="url(#aiko-silhouette)"
-      />
-      <path
-        d="M80 38 C76 26 84 16 96 12"
-        stroke="url(#aiko-silhouette)"
-        strokeWidth="4"
-        fill="none"
-        strokeLinecap="round"
-      />
-      <path d="M118 40 l3 7 7 3 -7 3 -3 7 -3 -7 -7 -3 7 -3 Z" fill="#ffd3e6" />
-      <path
-        d="M36 58 l2.5 5.5 5.5 2.5 -5.5 2.5 -2.5 5.5 -2.5 -5.5 -5.5 -2.5 5.5 -2.5 Z"
-        fill="#aef3fb"
-      />
+    <svg
+      viewBox={`0 0 ${SIZE} ${SIZE}`}
+      className="h-full w-full"
+      shapeRendering="crispEdges"
+      aria-hidden
+    >
+      {grid.flatMap((row, y) =>
+        [...row].map((ch, x) => {
+          if (ch === '.') return null;
+          return <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={PINK} />;
+        }),
+      )}
     </svg>
   );
 }
 
-/**
- * 立绘占位区：优先显示 public/portrait.png；
- * 图片缺失/加载失败时优雅降级为剪影占位 + 摆放提示。
- */
-export function CharacterPortrait({ displayName }: { displayName: string }) {
-  const [failed, setFailed] = useState(false);
+export function CharacterPortrait({ mood = 'neutral' }: { mood?: string }) {
+  const [blink, setBlink] = useState(false);
+
+  useEffect(() => {
+    // 眨眼：闭眼 ~180ms，睁眼 ~3.5s
+    let timer: ReturnType<typeof setTimeout>;
+    const cycle = () => {
+      setBlink(true);
+      timer = setTimeout(() => {
+        setBlink(false);
+        timer = setTimeout(cycle, 3500);
+      }, 180);
+    };
+    timer = setTimeout(cycle, 3500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const grid = makeGrid(mood, !blink);
 
   return (
     <section
-      aria-label={`${displayName}的立绘`}
-      className="aiko-portrait-frame relative mx-auto w-full max-w-[15rem] overflow-hidden rounded-2xl"
+      aria-label="Aiko 的像素表情"
+      className="aiko-portrait-frame relative mx-auto w-full shrink-0 max-w-[9rem] sm:max-w-[11rem] overflow-hidden rounded-2xl"
     >
       <div className="aiko-portrait-float relative flex aspect-[3/4] items-center justify-center">
-        {failed ? (
-          <Silhouette />
-        ) : (
-          <img
-            src={PORTRAIT_SRC}
-            alt=""
-            onError={() => setFailed(true)}
-            className="h-full w-full object-cover"
-          />
-        )}
-        <div className="absolute inset-x-3 bottom-3 flex items-center justify-center gap-1 rounded-full border border-sky-400/40 bg-neutral-950/70 px-3 py-1 text-xs font-semibold text-sky-300 backdrop-blur">
-          ✦ {displayName}
+        <div className="h-[64%] w-[64%]">
+          <PixelGrid grid={grid} />
         </div>
       </div>
-      {failed && (
-        <p className="px-4 pb-3 pt-1 text-center text-[11px] leading-5 text-neutral-500">
-          立绘占位 · 将图片放到{' '}
-          <code className="text-neutral-400">apps/web/public/portrait.png</code> 即可点亮
-        </p>
-      )}
     </section>
   );
 }
