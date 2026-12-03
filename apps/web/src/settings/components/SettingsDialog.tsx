@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type {
+  InnerLifeSettings,
   LlmConnectionTestResponse,
   PluginInfo,
   ProactiveSettings,
@@ -62,6 +63,10 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
   const [proactiveHistory, setProactiveHistory] = useState<
     Array<{ id: string; strategy: string; evidenceText: string; createdAt: string; content: string }>
   >([]);
+  const [innerLife, setInnerLife] = useState<InnerLifeSettings>({
+    diary: true,
+    dreams: true,
+  });
 
   // 打开弹窗时拉取最新设置：语义检索可能刚在对话中降级/恢复，props 里的快照是旧的
   useEffect(() => {
@@ -81,6 +86,7 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
       setModel(settings.llm.model);
       setApiKey('');
       setProactive(settings.settings.proactive);
+      setInnerLife(settings.settings.innerLife);
       setNotice(null);
       setErrorText(null);
       setTestResult(null);
@@ -110,6 +116,10 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
           quietStart: proactive.quietStart,
           quietEnd: proactive.quietEnd,
           minIntervalMinutes: Number(proactive.minIntervalMinutes),
+        },
+        innerLife: {
+          diary: innerLife.diary,
+          dreams: innerLife.dreams,
         },
       });
       onSaved(saved);
@@ -317,6 +327,28 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
           <p className="text-[10px] text-neutral-600">
             免打扰支持跨午夜（如 22:00–08:00）；被抑制的消息不会补发；刷新或关闭页面即停止主动行为。
           </p>
+        </section>
+
+        <section aria-label="她的内心生活" className="space-y-2 rounded-lg border border-neutral-800 p-3">
+          <h3 className="text-sm font-semibold text-neutral-300">她的内心生活</h3>
+          <label className="flex items-center gap-2 text-sm text-neutral-300">
+            <input
+              type="checkbox"
+              checked={innerLife.diary}
+              onChange={(e) => setInnerLife({ ...innerLife, diary: e.target.checked })}
+              className="size-4 accent-sky-500"
+            />
+            日记——聊过的日子她自动补写一篇（关闭后不再写新日记，已写的保留）
+          </label>
+          <label className="flex items-center gap-2 text-sm text-neutral-300">
+            <input
+              type="checkbox"
+              checked={innerLife.dreams}
+              onChange={(e) => setInnerLife({ ...innerLife, dreams: e.target.checked })}
+              className="size-4 accent-sky-500"
+            />
+            梦境——她从真实记忆里做梦，够熟时讲给你听（关闭后不再做梦，也不讲梦）
+          </label>
         </section>
 
         <div className="space-y-3">

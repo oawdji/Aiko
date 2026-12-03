@@ -16,6 +16,7 @@ import { pluginsRoute } from './plugins/route';
 import { summariesRoute } from './summaries/route';
 import { promptSnapshotsRoute } from './prompt-snapshots/route';
 import { diaryRoute } from './diary/route';
+import { dreamRoute } from './dream/route';
 import { relationshipRoute } from './relationship/route';
 import { emotionInternalRoute } from './emotion/internal-route';
 import { loadExternalPlugins } from './plugins/loader';
@@ -53,6 +54,7 @@ app.route('/api', pluginsRoute);
 app.route('/api', summariesRoute);
 app.route('/api', promptSnapshotsRoute);
 app.route('/api', diaryRoute);
+app.route('/api', dreamRoute);
 app.route('/api', relationshipRoute);
 // 内部路由：插件进程内调用同一实现，不经 /api 对外面文档化
 app.route('/internal', emotionInternalRoute);

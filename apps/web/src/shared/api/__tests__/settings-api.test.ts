@@ -9,6 +9,7 @@ const okSettings = SettingsResponseSchema.parse({
     maxContextMessages: 30,
     theme: 'dark',
     proactive: { enabled: false, idleMinutes: 30, maxPer24h: 3, quietStart: '22:00', quietEnd: '08:00', minIntervalMinutes: 60 },
+    innerLife: { diary: true, dreams: true },
   },
   llm: {
     baseUrl: 'https://api.deepseek.com',

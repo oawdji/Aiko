@@ -118,6 +118,10 @@ describe('bootstrapAgent (M2.2)', () => {
         quietEnd: '08:00',
         minIntervalMinutes: 60,
       },
+      innerLife: {
+        diary: true,
+        dreams: true,
+      },
     });
   });
 

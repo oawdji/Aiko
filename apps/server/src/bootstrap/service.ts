@@ -13,9 +13,10 @@ import {
   mapStateEventRow,
 } from '../db/mappers';
 import { agents, conversations, messages, stateEvents } from '../db/schema';
-import { readAppSettings } from '../settings/service';
+import { readAppSettings, readInnerLife } from '../settings/service';
 import { computeDisplayState } from '../chat/emotion-decay';
 import { ensureYesterdayDiary, type DiaryGenerateDeps } from '../diary/service';
+import { ensureYesterdayDream, type DreamGenerateDeps } from '../dream/service';
 
 /** Bootstrap 恢复的消息窗口，见 api-contract.md §7.5。 */
 export const BOOTSTRAP_MESSAGE_LIMIT = 30;
@@ -40,6 +41,7 @@ export function bootstrapAgent(
   agentRef: string,
   now: string,
   diaryDeps?: DiaryGenerateDeps,
+  dreamDeps?: DreamGenerateDeps,
 ): BootstrapResponse {
   const { db } = handle;
 
@@ -132,10 +134,19 @@ export function bootstrapAgent(
     .orderBy(desc(stateEvents.createdAt), desc(stateEvents.id))
     .get();
 
-  // 日记惰性生成：补写昨天的日记（fire-and-forget；LLM 失败静默，下次 bootstrap 重试）
-  void ensureYesterdayDiary(handle, agent.id, now, diaryDeps).catch((error) => {
-    console.warn('[diary] ensure yesterday diary failed:', error instanceof Error ? error.message : error);
-  });
+  // 内心生活开关（设置可关）：日记惰性生成——补写昨天的日记（fire-and-forget）
+  const innerLife = readInnerLife(handle);
+  if (innerLife.diary) {
+    void ensureYesterdayDiary(handle, agent.id, now, diaryDeps).catch((error) => {
+      console.warn('[diary] ensure yesterday diary failed:', error instanceof Error ? error.message : error);
+    });
+  }
+  // 梦境惰性生成：补写昨晚的梦（fire-and-forget；掷骰未中/失败静默，下次 bootstrap 重试）
+  if (innerLife.dreams) {
+    void ensureYesterdayDream(handle, agent.id, now, dreamDeps).catch((error) => {
+      console.warn('[dream] ensure yesterday dream failed:', error instanceof Error ? error.message : error);
+    });
+  }
   return BootstrapResponseSchema.parse({
     user: { id: LOCAL_USER_ID },
     // 读时回归：展示态随时间回归基线，但不写库（§10.11）

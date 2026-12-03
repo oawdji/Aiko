@@ -43,6 +43,20 @@ const PROACTIVE_KEYS = {
   minIntervalMinutes: 'proactive_min_interval_minutes',
 } as const;
 
+const INNER_LIFE_KEY = 'inner_life';
+
+/** 内心生活开关默认值：日记与梦境默认开启。 */
+export const INNER_LIFE_DEFAULTS = { diary: true, dreams: true } as const;
+
+/** 读取内心生活开关（日记/梦境生成与梦痕浮出共用）；缺失回退默认。 */
+export function readInnerLife(handle: DbHandle): { diary: boolean; dreams: boolean } {
+  const raw = readSettingValue(handle, INNER_LIFE_KEY) as { diary?: boolean; dreams?: boolean } | undefined;
+  return {
+    diary: raw?.diary ?? INNER_LIFE_DEFAULTS.diary,
+    dreams: raw?.dreams ?? INNER_LIFE_DEFAULTS.dreams,
+  };
+}
+
 function readSettingValue(handle: DbHandle, key: string): unknown {
   const row = handle.db
     .select()
@@ -85,6 +99,7 @@ export function readAppSettings(handle: DbHandle) {
     maxContextMessages: values.get('max_context_messages'),
     theme: values.get('theme'),
     proactive: loadProactiveConfig(handle),
+    innerLife: readInnerLife(handle),
   });
 }
 
@@ -194,6 +209,12 @@ export function updateSettings(
     writeSettingValue(handle, PROACTIVE_KEYS.quietStart, merged.quietStart, now);
     writeSettingValue(handle, PROACTIVE_KEYS.quietEnd, merged.quietEnd, now);
     writeSettingValue(handle, PROACTIVE_KEYS.minIntervalMinutes, merged.minIntervalMinutes, now);
+  }
+
+  if (body.innerLife !== undefined) {
+    // 部分更新：与当前开关合并后整体写入（默认开启）
+    const merged = { ...readInnerLife(handle), ...body.innerLife };
+    writeSettingValue(handle, INNER_LIFE_KEY, merged, now);
   }
 
   return getSettingsResponse(handle);
