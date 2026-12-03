@@ -1140,9 +1140,13 @@ export function install(api) {
     const row = getBook(c.req.param('id'), agentId);
     if (!row) return respondErr(c, 'BOOK_NOT_FOUND', 'book not found', 404);
     const chapters = sqlite
-      .prepare('SELECT DISTINCT chapter FROM book_chunks WHERE book_id = ? AND chapter IS NOT NULL ORDER BY chunk_index')
+      .prepare(
+        `SELECT chapter, MIN(chunk_index) AS start_chunk
+         FROM book_chunks WHERE book_id = ? AND chapter IS NOT NULL
+         GROUP BY chapter ORDER BY start_chunk`,
+      )
       .all(row.id)
-      .map((chapter) => chapter.chapter);
+      .map((chapter) => ({ title: chapter.chapter, startChunk: chapter.start_chunk }));
     return c.json({ book: { ...serializeBook(row), chapters } });
   });
 
@@ -1280,6 +1284,38 @@ export function install(api) {
         ? c.json({ view: viewForSession(session) })
         : respondErr(c, 'SESSION_NOT_FOUND', 'reading session not found', 404),
     );
+  });
+
+  router.post('/reading/sessions/:id/jump', async (c) => {
+    const agentId = requestAgentId(c.req.query('agentId'));
+    const id = c.req.param('id');
+    const body = await readJson(c);
+    const result = await withLock(id, async () => {
+      const session = getSession(id, agentId);
+      if (!session) return null;
+      if (session.status !== 'active') return { error: 'SESSION_ALREADY_FINISHED', status: 409 };
+      const book = getBook(session.book_id, session.agent_id);
+      if (!book || book.total_chunks === 0) return { error: 'BOOK_NOT_READY', status: 409 };
+      const rawStart = Number(body?.startChunk);
+      if (!Number.isInteger(rawStart) || rawStart < 0 || rawStart >= book.total_chunks) {
+        return { error: 'INVALID_REQUEST', status: 400, message: 'invalid startChunk' };
+      }
+      const target = chapterAt(session.book_id, rawStart);
+      if (!target) return { error: 'INVALID_REQUEST', status: 400, message: 'chapter not found' };
+      sqlite
+        .prepare('UPDATE reading_sessions SET chunk_cursor = ?, updated_at = ? WHERE id = ?')
+        .run(target.startChunk, nowIso(), id);
+      // 向前跳：把跳过的章节补进故事线；向后跳保留已有故事线，不回退。
+      if (target.startChunk > session.chunk_cursor) {
+        triggerRecap(id, { startChunk: session.chunk_cursor, endChunk: target.startChunk - 1, title: null });
+      }
+      return { view: viewForSession(getSession(id, agentId)) };
+    });
+    if (!result) return respondErr(c, 'SESSION_NOT_FOUND', 'reading session not found', 404);
+    if (result.error) {
+      return respondErr(c, result.error, result.message ?? 'reading session cannot jump', result.status);
+    }
+    return c.json({ view: result.view });
   });
 
   router.post('/reading/sessions/:id/annotations/retry', (c) => {

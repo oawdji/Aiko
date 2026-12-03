@@ -14,7 +14,7 @@ export const BookDTOSchema = z.object({
   status: BookStatusSchema,
   totalChunks: z.number().int().nonnegative(),
   activeSessionId: z.string().nullable().optional(),
-  chapters: z.array(z.string()).optional(),
+  chapters: z.array(z.object({ title: z.string(), startChunk: z.number().int().min(0) })).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

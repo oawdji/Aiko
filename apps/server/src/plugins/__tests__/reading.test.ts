@@ -559,4 +559,90 @@ describe('aiko-bookshelf 共读', () => {
     expect(recapPrompt?.prompt).toContain('第一段标记');
     expect(recapPrompt?.prompt).not.toContain('第三段未来标记');
   });
+
+  it('章节列表返回每章真实起始块，与块边界一致（选择器依赖此契约）', async () => {
+    const markers = ['第一段标记', '第二段关键标记', '第三段未来标记'];
+    const bookId = await uploadBook(markers);
+    const chunkRows = await (await app.request(`/api/books/${bookId}/chunks?agentId=${DEFAULT_AGENT_ID}`)).json();
+    const chunks = chunkRows as { chunks: Array<{ index: number; chapter: string | null }> };
+    const expected = new Map<number, string>();
+    for (const chunk of chunks.chunks) {
+      if (chunk.chapter && !expected.has(chunk.index)) expected.set(chunk.index, chunk.chapter);
+    }
+    const detailRows = await (await app.request(`/api/books/${bookId}?agentId=${DEFAULT_AGENT_ID}`)).json();
+    const detail = detailRows as { book: { chapters: Array<{ title: string; startChunk: number }> } };
+    expect(detail.book.chapters).toEqual(
+      [...expected.entries()].map(([startChunk, title]) => ({ title, startChunk })),
+    );
+  });
+
+  it('阅读中跳章：向后跳保留故事线，向前跳补齐跳过章节', async () => {
+    const markers = ['第一段标记', '第二段关键标记', '第三段未来标记'];
+    const bookId = await uploadBook(markers);
+    const chunks = (await (await app.request(`/api/books/${bookId}/chunks?agentId=${DEFAULT_AGENT_ID}`)).json()) as {
+      chunks: Array<{ index: number; chapter: string | null }>;
+    };
+    const secondStart = chunks.chunks.find((c) => c.chapter === '第二章')!.index;
+    const thirdStart = chunks.chunks.find((c) => c.chapter === '第三章')!.index;
+
+    const started = await app.request('/api/reading/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, bookId, startChunk: secondStart }),
+    });
+    let view = ((await started.json()) as { view: ReadingView }).view;
+    for (let attempt = 0; attempt < 100 && view.storySoFarStatus !== 'ready'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      view = await fetchView(view.session.id);
+    }
+    expect(view.storySoFarStatus).toBe('ready');
+
+    // 向后跳回第一章：cursor 回退，故事线保留不变
+    const back = await app.request(`/api/reading/sessions/${view.session.id}/jump?agentId=${DEFAULT_AGENT_ID}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, startChunk: 0 }),
+    });
+    expect(back.status).toBe(200);
+    const backView = ((await back.json()) as { view: ReadingView }).view;
+    expect(backView.session.chunkCursor).toBe(0);
+    expect(backView.chapter.title).toBe('第一章');
+    expect(backView.storySoFarStatus).toBe('ready');
+
+    // 向前跳到第三章：故事线补齐第二章，不越过第三章
+    const forward = await app.request(`/api/reading/sessions/${view.session.id}/jump?agentId=${DEFAULT_AGENT_ID}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, startChunk: thirdStart }),
+    });
+    expect(forward.status).toBe(200);
+    let forwardView = ((await forward.json()) as { view: ReadingView }).view;
+    expect(forwardView.session.chunkCursor).toBe(thirdStart);
+    expect(forwardView.chapter.title).toBe('第三章');
+    for (let attempt = 0; attempt < 100 && forwardView.storySoFarStatus !== 'ready'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      forwardView = await fetchView(forwardView.session.id);
+    }
+    expect(forwardView.storySoFarStatus).toBe('ready');
+    const recapPrompt = llmPrompts.filter((item) => item.system.includes('到目前为止的故事线')).at(-1);
+    expect(recapPrompt?.prompt).toContain('第二段关键标记');
+    expect(recapPrompt?.prompt).not.toContain('第三段未来标记');
+  });
+
+  it('跳章参数越界返回 400', async () => {
+    const markers = ['第一段标记', '第二段关键标记'];
+    const bookId = await uploadBook(markers);
+    const started = await app.request('/api/reading/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, bookId }),
+    });
+    const sessionId = ((await started.json()) as { view: ReadingView }).view.session.id;
+    const jump = await app.request(`/api/reading/sessions/${sessionId}/jump?agentId=${DEFAULT_AGENT_ID}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, startChunk: 999 }),
+    });
+    expect(jump.status).toBe(400);
+  });
 });

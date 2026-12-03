@@ -8,6 +8,7 @@ import {
   fetchBooks,
   fetchReadingSession,
   finishReading,
+  jumpReading,
   nextReading,
   previousReading,
   resetReading,
@@ -52,8 +53,9 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
   const [activePopover, setActivePopover] = useState<ActivePopover | null>(null);
   const [picker, setPicker] = useState<{
     bookId: string;
-    chapters: string[];
-    mode: 'start' | 'reset';
+    chapters: Array<{ title: string; startChunk: number }>;
+    currentStart: number;
+    mode: 'start' | 'reset' | 'jump';
     start: number;
   } | null>(null);
   const articleRef = useRef<HTMLElement>(null);
@@ -167,10 +169,13 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
     }
   };
 
-  const openPicker = async (bookId: string, mode: 'start' | 'reset') => {
+  const openPicker = async (bookId: string, mode: 'start' | 'reset' | 'jump') => {
     try {
       const detail = await fetchBook(bookId, agentId);
-      setPicker({ bookId, chapters: detail.book.chapters ?? [], mode, start: 0 });
+      const chapters = detail.book.chapters ?? [];
+      const current = mode === 'jump' && view ? chapters.find((c) => c.title === view.chapter.title) : undefined;
+      const start = current?.startChunk ?? chapters[0]?.startChunk ?? 0;
+      setPicker({ bookId, chapters, currentStart: start, mode, start });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '无法获取章节列表');
     }
@@ -182,6 +187,8 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
     setPicker(null);
     if (mode === 'start') {
       void beginReading(bookId, startChunk);
+    } else if (mode === 'jump' && view) {
+      void runViewAction(() => jumpReading(view.session.id, agentId, { startChunk }));
     } else if (view) {
       void resetReading(view.session.id, agentId, { startChunk }).then((response) => setView(response.view));
     }
@@ -490,6 +497,14 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
                   </button>
                   <button
                     type="button"
+                    onClick={() => view && void openPicker(view.book.id, 'jump')}
+                    disabled={turning || view.session.status !== 'active'}
+                    className="rounded border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+                  >
+                    目录
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onClose()}
                     className="rounded px-3 py-1.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
                   >
@@ -752,44 +767,53 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
       )}
       {picker && (
         <div
-          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 p-4 sm:items-center"
-          onClick={() => setPicker(null)}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="选择章节"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setPicker(null);
+          }}
         >
-          <div
-            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-4"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <p className="mb-2 text-sm text-neutral-200">
-              {picker.mode === 'start' ? '从哪一章开始读？' : '重新读一遍，从哪一章开始？'}
+          <section className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-4 shadow-2xl">
+            <h2 className="text-base font-semibold text-neutral-100">选择章节</h2>
+            <p className="mt-0.5 text-xs text-neutral-500">
+              {picker.mode === 'start'
+                ? '从哪一章开始读？'
+                : picker.mode === 'jump'
+                  ? '跳到哪一章？'
+                  : '重新读一遍，从哪一章开始？'}
             </p>
             <select
-              className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm outline-none focus:border-sky-500"
-              defaultValue="0"
+              className="mt-3 w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-200 outline-none focus:border-sky-500"
+              value={picker.start}
               onChange={(event) => setPicker({ ...picker, start: Number(event.target.value) })}
             >
-              {picker.chapters.map((title, index) => (
-                <option key={title} value={index}>
-                  {title}
+              {picker.chapters.map((chapter) => (
+                <option key={chapter.startChunk} value={chapter.startChunk}>
+                  {picker.mode === 'jump' && chapter.startChunk === picker.currentStart
+                    ? `${chapter.title}（当前）`
+                    : chapter.title}
                 </option>
               ))}
             </select>
-            <div className="mt-3 flex justify-end gap-2">
+            <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setPicker(null)}
-                className="rounded border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800"
+                className="rounded border border-neutral-700 px-3 py-2 text-xs text-neutral-300 hover:bg-neutral-800"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={() => confirmPicker(picker.start)}
-                className="rounded bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+                className="rounded bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
               >
-                {picker.mode === 'start' ? '开始共读' : '重新读'}
+                {picker.mode === 'start' ? '开始共读' : picker.mode === 'jump' ? '跳转' : '重新读'}
               </button>
             </div>
-          </div>
+          </section>
         </div>
       )}
     </div>

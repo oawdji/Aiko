@@ -113,6 +113,19 @@ export function previousReading(
   }).then((response) => response.view);
 }
 
+export function jumpReading(
+  sessionId: string,
+  agentId: string,
+  options: { startChunk?: number } = {},
+  requestOptions: RequestOptions = {},
+): Promise<ReadingViewDTO> {
+  return requestJson(sessionPath(sessionId, agentId, 'jump'), ReadingViewResponseSchema, {
+    ...requestOptions,
+    method: 'POST',
+    body: { agentId, ...(options.startChunk !== undefined ? { startChunk: options.startChunk } : {}) },
+  }).then((response) => response.view);
+}
+
 export function retryReadingAnnotations(
   sessionId: string,
   agentId: string,
