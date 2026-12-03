@@ -21,6 +21,7 @@ const EXPECTED_TABLES = [
   'persona_proposals',
   'proactive_messages',
   'diary_entries',
+  'dreams',
   'relationship_dimensions',
 ];
 
@@ -51,7 +52,7 @@ describe('runMigrations', () => {
     const applied = handle.sqlite
       .prepare('SELECT COUNT(*) AS count FROM __drizzle_migrations')
       .get() as { count: number };
-    expect(applied.count).toBe(10);
+    expect(applied.count).toBe(11);
 
     handle.sqlite.close();
   });

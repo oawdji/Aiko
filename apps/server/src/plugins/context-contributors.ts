@@ -11,6 +11,7 @@
  * - 注入内容随 debug_mode 进入 Prompt 快照，可审计。
  */
 
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { AgentEmotionState, EmotionTag } from '@aiko/shared';
 import type { DbHandle } from '../db/client';
 import { buildEmotionPromptLine } from '../chat/emotion-prompt';
@@ -22,6 +23,8 @@ import {
 import { DEFAULT_MAX_CONTEXT_MESSAGES } from '../chat/recent-window';
 import { computeRelationshipState } from '../relationship/service';
 import { getDimensionState } from '../relationship/dimensions';
+import { readInnerLife } from '../settings/service';
+import { dreams, memories } from '../db/schema';
 import { createRegistry, type PluginDescriptor } from './registry';
 import { getDisabledPluginIds } from './persistence';
 
@@ -95,6 +98,84 @@ contextContributorRegistry.register({
   contribute(facts) {
     if (!facts.emotion) return null;
     return buildEmotionPromptLine(facts.emotion.display, facts.emotion.tag);
+  },
+});
+
+contextContributorRegistry.register({
+  id: 'builtin.dream-echo',
+  description: '梦痕：昨晚的梦（关系足够亲密时浮出一次；用户主动问时讲述）',
+  order: 12,
+  contribute(facts) {
+    // 梦痕浮出条件（对齐锚点"熟悉之后才聊害怕和梦"）：trust ≥ 0.5 或 closeness ≥ 0.6
+    const dims = getDimensionState(facts.handle, facts.agentId);
+    const canFloat = dims.trust >= 0.5 || dims.closeness >= 0.6;
+    // 用户主动问做梦/梦：真实记录永久保留（过期的也算），讲述原文并附溯源
+    if (/做梦|梦|昨晚|睡得好|梦到/.test(facts.userText)) {
+      // 梦境开关关闭：没有做梦记录，如实坦白（禁止编造）
+      if (!readInnerLife(facts.handle).dreams) {
+        return '【昨晚的梦】你昨晚没有做梦——做梦功能已关闭。被问到"昨晚做梦了吗"，就坦白说没做，不要编一个梦出来。';
+      }
+      const latest = facts.handle.db
+        .select()
+        .from(dreams)
+        .where(eq(dreams.agentId, facts.agentId))
+        .orderBy(desc(dreams.dreamDate), desc(dreams.createdAt))
+        .limit(1)
+        .get();
+      if (!latest) {
+        // 没有做梦记录：被问到时坦白没做，禁止编造（不编造事实原则）
+        return '【昨晚的梦】你昨晚没有做梦——还没有做梦记录。被问到"昨晚做梦了吗"，就坦白说没做，不要编一个梦出来。';
+      }
+      if (latest.surfacedAt === null) {
+        facts.handle.db
+          .update(dreams)
+          .set({ surfacedAt: facts.now })
+          .where(eq(dreams.id, latest.id))
+          .run();
+      }
+      const ids: string[] = (() => {
+        try {
+          return JSON.parse(latest.sourceMemoryIds) as string[];
+        } catch {
+          return [];
+        }
+      })();
+      const sources =
+        ids.length === 0
+          ? []
+          : facts.handle.db
+              .select({ content: memories.content })
+              .from(memories)
+              .where(sql`${memories.id} IN (${sql.raw(ids.map((i) => `'${i.replace(/'/g, "''")}'`).join(','))})`)
+              .all();
+      const provenance =
+        sources.length > 0
+          ? `\n（梦里的这些元素，来自你真实记着的事：${sources.map((s) => s.content.slice(0, 20)).join('；')}）`
+          : '';
+      // 如实标注梦的日期：只有昨晚的梦才叫"昨晚的梦"，旧梦不冒充昨晚
+      const nowDate = new Date(facts.now);
+      const yesterday = new Date(nowDate.getTime() - 24 * 3600_000).toLocaleDateString('sv-SE');
+      const label = latest.dreamDate === yesterday ? '昨晚的梦' : `${latest.dreamDate}的梦`;
+      return `【${label}】${latest.content}${provenance}\n（她记得自己做过这个梦。）`;
+    }
+    if (!canFloat) return null; // 关系还不够熟：梦保留但不浮出（梦归本人）
+    const row = facts.handle.db
+      .select()
+      .from(dreams)
+      .where(and(eq(dreams.agentId, facts.agentId), isNull(dreams.surfacedAt)))
+      .orderBy(desc(dreams.dreamDate), desc(dreams.createdAt))
+      .limit(1)
+      .get();
+    if (!row) return null; // 没有未讲过的梦：不浮出
+    // 浮出掷骰 0.7，避免每早都讲梦
+    if (Math.random() >= 0.7) return null;
+    facts.handle.db
+      .update(dreams)
+      .set({ surfacedAt: facts.now })
+      .where(and(eq(dreams.id, row.id), isNull(dreams.surfacedAt)))
+      .run();
+    const oneLine = row.content.length > 40 ? `${row.content.slice(0, 40)}……` : row.content;
+    return `【昨晚的梦】${oneLine}`;
   },
 });
 

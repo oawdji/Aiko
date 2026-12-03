@@ -146,6 +146,12 @@ export const ProactiveSettingsSchema = z.object({
 });
 export type ProactiveSettings = z.infer<typeof ProactiveSettingsSchema>;
 
+export const InnerLifeSettingsSchema = z.object({
+  diary: z.boolean(),
+  dreams: z.boolean(),
+});
+export type InnerLifeSettings = z.infer<typeof InnerLifeSettingsSchema>;
+
 export const AppSettingsSchema = z
   .object({
     defaultAgentId: z.string().min(1),
@@ -153,6 +159,7 @@ export const AppSettingsSchema = z
     maxContextMessages: z.number().int().min(20).max(30),
     theme: AppThemeSchema,
     proactive: ProactiveSettingsSchema,
+    innerLife: InnerLifeSettingsSchema,
   })
   .refine(
     (settings) => settings.maxContextMessages === settings.recentWindowRounds * 2,
@@ -184,6 +191,7 @@ export const UpdateSettingsRequestBodySchema = z
     llmModel: z.string().min(1).optional(),
     llmApiKey: z.string().min(1).nullable().optional(),
     proactive: ProactiveSettingsSchema.partial().optional(),
+    innerLife: InnerLifeSettingsSchema.partial().optional(),
   })
   .refine(
     (body) =>
@@ -205,6 +213,7 @@ export const ApiErrorCodeSchema = z.enum([
   'PLUGIN_NOT_FOUND',
   'SUMMARY_NOT_FOUND',
   'DIARY_NOT_FOUND',
+  'DREAM_NOT_FOUND',
   'AGENT_NOT_FOUND',
   'CONVERSATION_NOT_FOUND',
   'MEM_NOT_FOUND',
@@ -495,6 +504,46 @@ export const DiaryDeleteResponseSchema = z.object({
   deletedAt: IsoDateTimeSchema,
 });
 export type DiaryDeleteResponse = z.infer<typeof DiaryDeleteResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// 梦境（虚拟人内心生活：从真实记忆生成的梦，梦归本人）
+// ---------------------------------------------------------------------------
+
+export const DreamDTOSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  dreamDate: z.string().min(1),
+  content: z.string().min(1),
+  mood: AgentEmotionStateSchema.nullable(),
+  sourceMemoryIds: z.array(z.string()),
+  surfacedAt: IsoDateTimeSchema.nullable(),
+  createdAt: IsoDateTimeSchema,
+});
+export type DreamDTO = z.infer<typeof DreamDTOSchema>;
+
+export const DreamListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+export type DreamListQuery = z.infer<typeof DreamListQuerySchema>;
+
+export const DreamListResponseSchema = z.object({
+  items: z.array(DreamDTOSchema),
+  total: z.number().int().min(0),
+});
+export type DreamListResponse = z.infer<typeof DreamListResponseSchema>;
+
+export const DreamDetailResponseSchema = z.object({
+  dream: DreamDTOSchema,
+  sources: z.array(z.object({ id: z.string(), content: z.string() })),
+});
+export type DreamDetailResponse = z.infer<typeof DreamDetailResponseSchema>;
+
+export const DreamDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+  deletedAt: IsoDateTimeSchema,
+});
+export type DreamDeleteResponse = z.infer<typeof DreamDeleteResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // 关系阶段（成长体验：从陌生到亲密）

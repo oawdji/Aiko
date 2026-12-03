@@ -45,16 +45,17 @@ describe('createRegistry 基础机制', () => {
 });
 
 describe('context contributor 插件挂载点', () => {
-  it('注册了 4 个内置插件，order 为 10/20/30/40', () => {
+  it('注册了 6 个内置插件，order 为 5/10/12/20/30/40', () => {
     const builtins = contextContributorRegistry.all().filter((p) => p.id.startsWith('builtin.'));
     expect(builtins.map((p) => p.id)).toEqual([
       'builtin.relationship-stage',
       'builtin.emotion-line',
+      'builtin.dream-echo',
       'builtin.long-term-memory',
       'builtin.semantic-memory',
       'builtin.conversation-summary',
     ]);
-    expect(builtins.map((p) => p.order)).toEqual([5, 10, 20, 30, 40]);
+    expect(builtins.map((p) => p.order)).toEqual([5, 10, 12, 20, 30, 40]);
   });
 
   it('按 order 稳定排序运行；无内容块被过滤', async () => {

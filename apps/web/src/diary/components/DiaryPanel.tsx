@@ -1,8 +1,45 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { DiaryEntryDTO } from '@aiko/shared';
+import type { DiaryEntryDTO, DreamDTO, DreamDetailResponse } from '@aiko/shared';
 import { deleteDiary, fetchDiary } from '../../shared/api/diary-api';
+import { deleteDream, fetchDream, fetchDreams } from '../../shared/api/dream-api';
 
 const PAGE_SIZE = 30;
+
+/** 梦境详情：全文 + 溯源记忆（梦归本人：真实记录永久保留）。 */
+function DreamDetail({ dreamId }: { dreamId: string }) {
+  const [detail, setDetail] = useState<DreamDetailResponse | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    fetchDream(dreamId)
+      .then((data) => {
+        if (!stopped) setDetail(data);
+      })
+      .catch(() => {
+        if (!stopped) setFailed(true);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [dreamId]);
+
+  if (failed) return <p className="mt-2 text-[10px] text-red-400">溯源加载失败</p>;
+  if (!detail) return <p className="mt-2 text-[10px] text-neutral-500">加载溯源…</p>;
+  return (
+    <div className="mt-2 rounded border border-neutral-800 bg-neutral-950/60 p-2">
+      {detail.sources.length > 0 && (
+        <p className="text-[10px] leading-4 text-neutral-500">
+          梦里的元素来自你真实记着的事：
+          {detail.sources.map((s) => (
+            <span key={s.id} className="mr-1">
+              「{s.content.length > 24 ? `${s.content.slice(0, 24)}…` : s.content}」
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const TYPE_LABELS: Record<string, string> = {
   daily: '每日回顾',
@@ -35,6 +72,18 @@ export function DiaryPanel({ open, onClose }: { open: boolean; onClose: () => vo
   const [error, setError] = useState<string | null>(null);
   const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [dreams, setDreams] = useState<DreamDTO[]>([]);
+  const [dreamExpandedId, setDreamExpandedId] = useState<string | null>(null);
+  const [dreamDeleteArmedId, setDreamDeleteArmedId] = useState<string | null>(null);
+
+  const loadDreams = useCallback(async () => {
+    try {
+      const data = await fetchDreams({ limit: 20 });
+      setDreams(data.items);
+    } catch {
+      // 梦境加载失败不打断日记浏览
+    }
+  }, []);
 
   const load = useCallback(async (offset: number) => {
     setLoading(true);
@@ -51,8 +100,11 @@ export function DiaryPanel({ open, onClose }: { open: boolean; onClose: () => vo
   }, []);
 
   useEffect(() => {
-    if (open) void load(0);
-  }, [open, load]);
+    if (open) {
+      void load(0);
+      void loadDreams();
+    }
+  }, [open, load, loadDreams]);
 
   const hasMore = items.length < total;
 
@@ -197,8 +249,85 @@ export function DiaryPanel({ open, onClose }: { open: boolean; onClose: () => vo
           </>
         )}
 
+        <section className="mt-4 border-t border-neutral-800 pt-3">
+          <h3 className="mb-2 text-sm font-semibold text-violet-300">🌙 梦境</h3>
+          {dreams.length === 0 ? (
+            <p className="text-xs leading-5 text-neutral-600">
+              她做的梦从真实记忆里长出来——聊得够多、记的事够厚，某个早晨她会带着一个梦来找你。
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {dreams.map((dream) => (
+                <li key={dream.id} className="rounded border border-neutral-800 bg-neutral-800/60 p-3">
+                  <button
+                    type="button"
+                    onClick={() => setDreamExpandedId(dreamExpandedId === dream.id ? null : dream.id)}
+                    className="w-full text-left"
+                    aria-expanded={dreamExpandedId === dream.id}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true">{moodEmoji(dream.mood?.valence ?? null)}</span>
+                      <span className="text-xs font-medium text-neutral-200">{dateLabel(dream.dreamDate)}</span>
+                      {dream.surfacedAt ? (
+                        <span className="rounded bg-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-400">
+                          已讲过
+                        </span>
+                      ) : (
+                        <span className="rounded bg-violet-950/60 px-1.5 py-0.5 text-[10px] text-violet-300">
+                          未讲
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={
+                        dreamExpandedId === dream.id
+                          ? 'mt-2 whitespace-pre-wrap text-sm text-neutral-100'
+                          : 'mt-1 line-clamp-3 text-sm text-neutral-300'
+                      }
+                    >
+                      {dream.content}
+                    </p>
+                  </button>
+                  {dreamExpandedId === dream.id && (
+                    <DreamDetail dreamId={dream.id} />
+                  )}
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDreamExpandedId(dreamExpandedId === dream.id ? null : dream.id)}
+                      className="rounded border border-neutral-600 px-2 py-0.5 text-xs text-neutral-300 hover:bg-neutral-800"
+                    >
+                      {dreamExpandedId === dream.id ? '收起' : '查看全文'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (dreamDeleteArmedId !== dream.id) {
+                          setDreamDeleteArmedId(dream.id);
+                          return;
+                        }
+                        setDreamDeleteArmedId(null);
+                        deleteDream(dream.id).catch(() => setDreams((list) => list.filter((x) => x.id !== dream.id)));
+                      }}
+                      aria-label={dreamDeleteArmedId === dream.id ? '确认删除该梦' : '删除该梦'}
+                      className={
+                        dreamDeleteArmedId === dream.id
+                          ? 'rounded border border-red-600 bg-red-950 px-2 py-0.5 text-xs text-red-300 hover:bg-red-900'
+                          : 'rounded border border-red-900 px-2 py-0.5 text-xs text-red-400 hover:bg-red-950'
+                      }
+                    >
+                      {dreamDeleteArmedId === dream.id ? '确认删除？' : '删除'}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         <p className="mt-3 text-[10px] text-neutral-600">
           日记由她自动撰写，基于当天的对话与情绪；对你是开放的——这也是她性格的一部分。
+          梦从她的真实记忆里长出来，只讲一次，讲过也留在本子里。
         </p>
       </aside>
     </div>
