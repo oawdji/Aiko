@@ -22,7 +22,7 @@ describe('loadProactiveConfig', () => {
     const c = loadProactiveConfig(handle);
     expect(c).toEqual({
       enabled: false,
-      idleMinutes: 30,
+      arousalThreshold: 0.5,
       maxPer24h: 3,
       quietStart: '22:00',
       quietEnd: '08:00',
@@ -42,12 +42,12 @@ describe('loadProactiveConfig', () => {
   });
 
   it('falls back to defaults for missing or corrupt keys', () => {
-    handle.sqlite.prepare("DELETE FROM app_settings WHERE key = 'proactive_idle_minutes'").run();
+    handle.sqlite.prepare("DELETE FROM app_settings WHERE key = 'proactive_arousal_threshold'").run();
     handle.sqlite
       .prepare("UPDATE app_settings SET value_json = '\"oops\"' WHERE key = 'proactive_max_per_24h'")
       .run();
     const c = loadProactiveConfig(handle);
-    expect(c.idleMinutes).toBe(30);
+    expect(c.arousalThreshold).toBe(0.5);
     expect(c.maxPer24h).toBe(3);
   });
 });

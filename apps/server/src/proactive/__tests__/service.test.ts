@@ -175,11 +175,11 @@ describe('evaluateProactive: 时机守门（policy）', () => {
     expect(r.reason).toBe('quiet_hours');
   });
 
-  it('not idle when user messaged recently', async () => {
+  it('arousal low when user messaged recently', async () => {
     enable();
     insertUserMessage('msg_idle3', hoursAgoIso(0.2)); // 12 分钟前
     const r = await evaluate();
-    expect(r.reason).toBe('not_idle');
+    expect(r.reason).toBe('arousal_low');
   });
 
   it('cooldown after a recent proactive', async () => {

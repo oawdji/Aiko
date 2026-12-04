@@ -36,7 +36,7 @@ const LLM_API_KEY_KEY = 'llm_api_key';
 
 const PROACTIVE_KEYS = {
   enabled: 'proactive_enabled',
-  idleMinutes: 'proactive_idle_minutes',
+  arousalThreshold: 'proactive_arousal_threshold',
   maxPer24h: 'proactive_max_per_24h',
   quietStart: 'proactive_quiet_start',
   quietEnd: 'proactive_quiet_end',
@@ -204,7 +204,7 @@ export function updateSettings(
     const current = loadProactiveConfig(handle);
     const merged = { ...current, ...body.proactive };
     writeSettingValue(handle, PROACTIVE_KEYS.enabled, merged.enabled, now);
-    writeSettingValue(handle, PROACTIVE_KEYS.idleMinutes, merged.idleMinutes, now);
+    writeSettingValue(handle, PROACTIVE_KEYS.arousalThreshold, merged.arousalThreshold, now);
     writeSettingValue(handle, PROACTIVE_KEYS.maxPer24h, merged.maxPer24h, now);
     writeSettingValue(handle, PROACTIVE_KEYS.quietStart, merged.quietStart, now);
     writeSettingValue(handle, PROACTIVE_KEYS.quietEnd, merged.quietEnd, now);

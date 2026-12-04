@@ -138,7 +138,8 @@ const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const ProactiveSettingsSchema = z.object({
   enabled: z.boolean(),
-  idleMinutes: z.number().int().min(1).max(1440),
+  /** 唤醒度触发阈值（0~1）：长时间无消息时 arousal 向上漂移，越过此值触发主动对话。 */
+  arousalThreshold: z.number().min(0).max(1),
   maxPer24h: z.number().int().min(1).max(50),
   quietStart: z.string().regex(HHMM_PATTERN),
   quietEnd: z.string().regex(HHMM_PATTERN),

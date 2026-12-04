@@ -12,6 +12,8 @@ import { MessageList } from '../chat/components/MessageList';
 import { useAgentChat } from '../chat/hooks/use-agent-chat';
 import { extractStateEvents } from '../chat/utils/extract-state-events';
 import { extractPortraitState } from '../chat/utils/extract-portrait-state';
+import { useProactive } from '../proactive/hooks/use-proactive';
+import type { ProactiveMessageInfo } from '@aiko/shared';
 import { DevChecklist } from './DevChecklist';
 import { CharacterPortrait } from './CharacterPortrait';
 import { SakuraLayer } from './SakuraLayer';
@@ -63,12 +65,39 @@ function ChatTranscript({
   /** 流式立绘表情态上报（thinking/searching/最终态）。 */
   onPortraitState: (state: string | null) => void;
 }) {
-  const { messages, sendMessage, status, stop, error, regenerate } = useAgentChat({
+  const { messages, sendMessage, status, stop, error, regenerate, setMessages } = useAgentChat({
     restoredMessages,
     conversationId,
     agentId,
   });
   const statusRef = useRef(status);
+
+  // 主动消息：注入聊天流 + 驱动立绘
+  const handleProactiveMessage = useCallback((msg: ProactiveMessageInfo) => {
+    const uiMsg = {
+      id: msg.id,
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: msg.content }],
+    };
+    setMessages((prev) => [...prev, uiMsg]);
+  }, [setMessages]);
+  useProactive({
+    conversationId,
+    isBusy: status === 'submitted' || status === 'streaming',
+    onMessage: handleProactiveMessage,
+    onPortraitState: (tag) => {
+      if (tag) {
+        onPortraitState(
+          tag === 'happy' ? 'happy'
+          : tag === 'calm' ? 'humming'
+          : tag === 'curious' ? 'curious'
+          : tag === 'low' ? 'sad'
+          : tag === 'tense' ? 'alerting'
+          : 'idle',
+        );
+      }
+    },
+  });
 
   const stateEvents = extractStateEvents(messages);
   const appliedEventIdRef = useRef<string | null>(

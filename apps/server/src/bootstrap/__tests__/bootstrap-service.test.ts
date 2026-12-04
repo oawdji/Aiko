@@ -112,7 +112,7 @@ describe('bootstrapAgent (M2.2)', () => {
       theme: 'system',
       proactive: {
         enabled: false,
-        idleMinutes: 30,
+        arousalThreshold: 0.5,
         maxPer24h: 3,
         quietStart: '22:00',
         quietEnd: '08:00',

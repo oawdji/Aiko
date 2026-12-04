@@ -1,4 +1,5 @@
 import type { ProactiveConfig } from './config';
+import type { AgentEmotionState } from '@aiko/shared';
 
 export type ProactivePolicyInput = {
   config: ProactiveConfig;
@@ -12,6 +13,8 @@ export type ProactivePolicyInput = {
   lastProactiveAtMs: number | null;
   /** 滚动 24h 内已发送的主动消息数 */
   proactiveCount24h: number;
+  /** 当前累积 PAD 状态（valence 决定漂移速率，arousal 是漂移起点） */
+  currentPad: AgentEmotionState;
 };
 
 export type ProactivePolicyReason =
@@ -20,7 +23,7 @@ export type ProactivePolicyReason =
   | 'daily_cap'
   | 'cooldown'
   | 'quiet_hours'
-  | 'not_idle';
+  | 'arousal_low';
 
 export type ProactivePolicyResult = {
   allow: boolean;
@@ -42,9 +45,38 @@ export function inQuietWindow(minutesOfDay: number, start: string, end: string):
 }
 
 /**
+ * 唤醒度漂移速率 θ（由当前 valence 决定）：
+ * tense（烦躁）→ 快（半衰期 15min）；low（低落）→ 中（30min）；
+ * happy/curious → 中（30min）；calm/neutral → 慢（60min）。
+ */
+function driftTheta(valence: number, arousal: number): number {
+  if (valence <= -0.2 && arousal > 0.1) return Math.LN2 / 0.25; // tense：15min 半衰期
+  if (valence <= -0.2) return Math.LN2 / 0.5; // low：30min
+  if (Math.abs(valence) < 0.1 && arousal > 0.3) return Math.LN2 / 0.5; // curious
+  if (valence >= 0.1) return Math.LN2 / 0.5; // happy：想分享
+  return Math.LN2 / 1; // calm/neutral：60min
+}
+
+/**
+ * 长时间无消息时 arousal 向上漂移（OU 式渐近 1）：
+ * drifted = arousal + (1 - arousal) × (1 - e^(-θ·Δt)）
+ * Δt = 距用户最后消息的时长；θ 由当前情绪决定（不同情绪不同速率）。
+ */
+export function driftArousal(
+  arousal: number,
+  valence: number,
+  idleMs: number,
+): number {
+  if (idleMs <= 0) return arousal;
+  const theta = driftTheta(valence, arousal);
+  const dtHours = idleMs / 3_600_000;
+  return arousal + (1 - arousal) * (1 - Math.exp(-theta * dtHours));
+}
+
+/**
  * 时机守门员（纯函数，无 IO）：判断此刻是否允许主动发消息。
- * 只回答“什么时候可以发”，不回答“说什么”（内容策略在 strategy 层）。
- * 判定顺序即 reason 优先级：disabled → daily_cap → cooldown → quiet_hours → not_idle → ok。
+ * 唤醒度驱动：长时间无消息 → arousal 漂移 → 越过阈值触发。
+ * 判定顺序即 reason 优先级：disabled → daily_cap → cooldown → quiet_hours → arousal_low → ok。
  */
 export function shouldProactive(input: ProactivePolicyInput): ProactivePolicyResult {
   const { config } = input;
@@ -63,11 +95,18 @@ export function shouldProactive(input: ProactivePolicyInput): ProactivePolicyRes
   if (inQuietWindow(input.localMinutesOfDay, config.quietStart, config.quietEnd)) {
     return { allow: false, reason: 'quiet_hours' };
   }
-  if (
-    input.lastUserMessageAtMs !== null &&
-    input.nowMs - input.lastUserMessageAtMs < config.idleMinutes * 60000
-  ) {
-    return { allow: false, reason: 'not_idle' };
+  // 唤醒度驱动：arousal 随时间向上漂移，越过阈值才触发
+  // 无用户消息记录（fresh install）跳过检查——没有"等"的概念
+  if (input.lastUserMessageAtMs !== null) {
+    const idleMs = input.nowMs - input.lastUserMessageAtMs;
+    const driftedArousal = driftArousal(
+      input.currentPad.arousal,
+      input.currentPad.valence,
+      idleMs,
+    );
+    if (driftedArousal < config.arousalThreshold) {
+      return { allow: false, reason: 'arousal_low' };
+    }
   }
   return { allow: true, reason: 'ok' };
 }

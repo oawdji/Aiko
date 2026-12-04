@@ -88,7 +88,7 @@ describe('seedDefaultData', () => {
     expect(byKey['max_context_messages']).toBe('30');
     expect(byKey['theme']).toBe('"system"');
     expect(byKey['proactive_enabled']).toBe('false');
-    expect(byKey['proactive_idle_minutes']).toBe('30');
+    expect(byKey['proactive_arousal_threshold']).toBe('0.5');
     expect(byKey['proactive_max_per_24h']).toBe('3');
     expect(byKey['proactive_quiet_start']).toBe('"22:00"');
     expect(byKey['proactive_quiet_end']).toBe('"08:00"');

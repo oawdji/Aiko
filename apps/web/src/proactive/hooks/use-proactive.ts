@@ -12,14 +12,14 @@ type Params = {
   onPortraitState?: (tag: string | undefined) => void;
 };
 
-const IDLE_MS = 30 * 60000;
-const CHECK_INTERVAL_MS = 60 * 1000;
-const ATTEMPT_BACKOFF_MS = 5 * 60000;
+const POLL_INTERVAL_MS = 10 * 1000; // 每 10 秒评估一次（服务端算 arousal 漂移）
+const ATTEMPT_BACKOFF_MS = 30 * 1000; // 被抑制后 30 秒退避
 const DISABLED_BACKOFF_MS = 55 * 60000;
 
 /**
- * 主动消息空闲计时 hook（Phase 4，页面存活期间）：
- * - 监听用户活动，页面可见且空闲 ≥30min 时调用 evaluate（开关/上限/免打扰由服务端复验）；
+ * 主动消息 hook（唤醒度驱动，页面存活期间）：
+ * - 每 2 分钟调 evaluate，服务端按当前 arousal + 漂移量判断是否触发；
+ * - 唤醒度由服务端计算（valence 决定漂移速率，长时间无消息 → arousal 向上漂移）；
  * - 被抑制不补发；disabled 状态低频探测；页面刷新/关闭即停止。
  */
 export function useProactive({
@@ -28,7 +28,6 @@ export function useProactive({
   onMessage,
   onPortraitState,
 }: Params) {
-  const lastActivityRef = useRef(Date.now());
   const lastAttemptRef = useRef(0);
   const busyRef = useRef(isBusy);
   busyRef.current = isBusy;
@@ -40,20 +39,10 @@ export function useProactive({
   onPortraitStateRef.current = onPortraitState;
 
   useEffect(() => {
-    const mark = () => {
-      lastActivityRef.current = Date.now();
-    };
-    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
-    events.forEach((e) => window.addEventListener(e, mark, { passive: true }));
-    return () => events.forEach((e) => window.removeEventListener(e, mark));
-  }, []);
-
-  useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       if (busyRef.current) return;
       const now = Date.now();
-      if (now - lastActivityRef.current < IDLE_MS) return;
       if (now - lastAttemptRef.current < ATTEMPT_BACKOFF_MS) return;
       lastAttemptRef.current = now;
       const d = new Date();
@@ -61,16 +50,14 @@ export function useProactive({
       void evaluateProactive({ conversationId: convRef.current, localMinutesOfDay })
         .then((r) => {
           if (r.send && r.message) {
-            lastActivityRef.current = Date.now();
             onMessageRef.current(r.message);
             onPortraitStateRef.current?.(r.message.tag);
           } else if (r.reason === 'disabled') {
-            // 关闭状态下退避，避免每分钟空打
-            lastAttemptRef.current = Date.now() + DISABLED_BACKOFF_MS;
+            lastAttemptRef.current = now + DISABLED_BACKOFF_MS;
           }
         })
         .catch(() => {});
-    }, CHECK_INTERVAL_MS);
+    }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
 }

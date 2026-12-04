@@ -3,8 +3,8 @@ import type { DbHandle } from '../db/client';
 
 export type ProactiveConfig = {
   enabled: boolean;
-  /** 空闲阈值（分钟）：用户最后一条消息距今超过该值才允许主动 */
-  idleMinutes: number;
+  /** 唤醒度触发阈值（0~1）：长时间无消息时 arousal 向上漂移，越过此值触发主动对话。 */
+  arousalThreshold: number;
   /** 滚动 24h 内主动消息上限 */
   maxPer24h: number;
   /** 免打扰开始（本地 "HH:MM"） */
@@ -17,7 +17,7 @@ export type ProactiveConfig = {
 
 export const PROACTIVE_DEFAULTS: ProactiveConfig = {
   enabled: false,
-  idleMinutes: 30,
+  arousalThreshold: 0.5,
   maxPer24h: 3,
   quietStart: '22:00',
   quietEnd: '08:00',
@@ -62,7 +62,7 @@ export function loadProactiveConfig(handle: DbHandle): ProactiveConfig {
 
   return {
     enabled: bool('proactive_enabled', PROACTIVE_DEFAULTS.enabled),
-    idleMinutes: num('proactive_idle_minutes', PROACTIVE_DEFAULTS.idleMinutes, 1, 1440),
+    arousalThreshold: num('proactive_arousal_threshold', PROACTIVE_DEFAULTS.arousalThreshold, 0, 1),
     maxPer24h: num('proactive_max_per_24h', PROACTIVE_DEFAULTS.maxPer24h, 1, 50),
     quietStart: hhmm('proactive_quiet_start', PROACTIVE_DEFAULTS.quietStart),
     quietEnd: hhmm('proactive_quiet_end', PROACTIVE_DEFAULTS.quietEnd),

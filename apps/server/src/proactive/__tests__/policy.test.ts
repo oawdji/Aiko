@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ProactiveConfig } from '../config';
-import { inQuietWindow, shouldProactive } from '../policy';
+import { driftArousal, inQuietWindow, shouldProactive } from '../policy';
 
 const MIN = 60000;
 
 function config(overrides: Partial<ProactiveConfig> = {}): ProactiveConfig {
   return {
     enabled: true,
-    idleMinutes: 30,
+    arousalThreshold: 0.5,
     maxPer24h: 3,
     quietStart: '22:00',
     quietEnd: '08:00',
@@ -28,12 +28,14 @@ function base(overrides: Partial<Parameters<typeof shouldProactive>[0]> = {}) {
     lastUserMessageAtMs: T0 - 60 * MIN,
     lastProactiveAtMs: null,
     proactiveCount24h: 0,
+    currentPad: { valence: 0, arousal: 0, dominance: 0 },
     ...overrides,
   };
 }
 
 describe('shouldProactive', () => {
-  it('allows when all conditions met', () => {
+  it('allows when arousal drift crosses threshold', () => {
+    // calm 情绪（valence=0），arousal=0，60 分钟无消息 → 漂移后应越过 0.5
     const r = shouldProactive(base());
     expect(r).toEqual({ allow: true, reason: 'ok' });
   });
@@ -59,13 +61,11 @@ describe('shouldProactive', () => {
   });
 
   it('rejects during quiet hours', () => {
-    // 本地 23:00 → 分钟数 1380
     const r = shouldProactive(base({ localMinutesOfDay: 23 * 60 }));
     expect(r.reason).toBe('quiet_hours');
   });
 
   it('handles overnight quiet window edge (early morning)', () => {
-    // 本地 07:00（< 08:00 end，跨午夜窗口内）
     const r = shouldProactive(base({ localMinutesOfDay: 7 * 60 }));
     expect(r.reason).toBe('quiet_hours');
   });
@@ -75,9 +75,10 @@ describe('shouldProactive', () => {
     expect(r.reason).toBe('ok');
   });
 
-  it('rejects when user was active more recently than idle threshold', () => {
-    const r = shouldProactive(base({ lastUserMessageAtMs: T0 - 10 * MIN }));
-    expect(r.reason).toBe('not_idle');
+  it('rejects when arousal is low and idle time is short', () => {
+    // arousal=0，valence=0（calm），只过了 5 分钟 → 漂移远不够 0.5
+    const r = shouldProactive(base({ lastUserMessageAtMs: T0 - 5 * MIN }));
+    expect(r.reason).toBe('arousal_low');
   });
 
   it('allows when user has never sent a message (fresh install)', () => {
@@ -85,16 +86,34 @@ describe('shouldProactive', () => {
     expect(r.reason).toBe('ok');
   });
 
-  it('respects custom idle threshold', () => {
-    const r = shouldProactive(
-      base({ config: config({ idleMinutes: 120 }), lastUserMessageAtMs: T0 - 90 * MIN }),
-    );
-    expect(r.reason).toBe('not_idle');
+  it('tense emotion drifts faster than calm', () => {
+    // tense（valence=-0.3, arousal=0.2），15 分钟 → 漂移应越过 0.5
+    const tensePad = { valence: -0.3, arousal: 0.2, dominance: 0 };
+    const r = shouldProactive(base({ currentPad: tensePad, lastUserMessageAtMs: T0 - 15 * MIN }));
+    expect(r.reason).toBe('ok');
   });
 
   it('priority: disabled wins over daily_cap', () => {
     const r = shouldProactive(base({ config: config({ enabled: false }), proactiveCount24h: 3 }));
     expect(r.reason).toBe('disabled');
+  });
+});
+
+describe('driftArousal', () => {
+  it('no drift when idle time is zero', () => {
+    expect(driftArousal(0.3, 0, 0)).toBeCloseTo(0.3, 5);
+  });
+
+  it('drifts upward toward 1 asymptotically', () => {
+    const drifted = driftArousal(0, 0, 60 * MIN); // calm, 60min
+    expect(drifted).toBeGreaterThan(0);
+    expect(drifted).toBeLessThan(1);
+  });
+
+  it('tense drifts faster than calm at same idle time', () => {
+    const tenseDrift = driftArousal(0, -0.3, 10 * MIN);
+    const calmDrift = driftArousal(0, 0, 10 * MIN);
+    expect(tenseDrift).toBeGreaterThan(calmDrift);
   });
 });
 
@@ -104,13 +123,11 @@ describe('inQuietWindow', () => {
     expect(inQuietWindow(14 * 60, '12:00', '14:00')).toBe(false);
     expect(inQuietWindow(11 * 60, '12:00', '14:00')).toBe(false);
   });
-
   it('overnight window (22:00-08:00)', () => {
     expect(inQuietWindow(23 * 60, '22:00', '08:00')).toBe(true);
     expect(inQuietWindow(5 * 60, '22:00', '08:00')).toBe(true);
     expect(inQuietWindow(12 * 60, '22:00', '08:00')).toBe(false);
   });
-
   it('invalid HH:MM falls back to no window', () => {
     expect(inQuietWindow(22 * 60, '25:00', '08:00')).toBe(false);
   });

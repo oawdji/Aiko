@@ -54,7 +54,7 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [proactive, setProactive] = useState<ProactiveSettings>({
     enabled: false,
-    idleMinutes: 30,
+    arousalThreshold: 0.5,
     maxPer24h: 3,
     quietStart: '22:00',
     quietEnd: '08:00',
@@ -111,7 +111,7 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
         llmApiKey: apiKey ? apiKey : undefined,
         proactive: {
           enabled: proactive.enabled,
-          idleMinutes: Number(proactive.idleMinutes),
+          arousalThreshold: Number(proactive.arousalThreshold),
           maxPer24h: Number(proactive.maxPer24h),
           quietStart: proactive.quietStart,
           quietEnd: proactive.quietEnd,
@@ -258,13 +258,14 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
           </label>
           <div className="grid grid-cols-2 gap-2 text-xs text-neutral-400">
             <label className="space-y-1">
-              <span>空闲阈值（分钟）</span>
+              <span>唤醒度触发阈值（0~1）</span>
               <input
                 type="number"
-                min={1}
-                max={1440}
-                value={proactive.idleMinutes}
-                onChange={(e) => setProactive({ ...proactive, idleMinutes: Number(e.target.value) })}
+                min={0}
+                max={1}
+                step={0.1}
+                value={proactive.arousalThreshold}
+                onChange={(e) => setProactive({ ...proactive, arousalThreshold: Number(e.target.value) })}
                 className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-sm text-neutral-100"
               />
             </label>

@@ -74,6 +74,19 @@ export async function evaluateProactive(
   }
 
   const since24h = new Date(nowMs - 24 * 3600000).toISOString();
+  // 读取当前 PAD 状态（valence 决定漂移速率，arousal 是漂移起点）
+  const agentRow = handle.db
+    .select({
+      valence: agents.currentValence,
+      arousal: agents.currentArousal,
+      dominance: agents.currentDominance,
+    })
+    .from(agents)
+    .where(eq(agents.id, input.agentId))
+    .get();
+  const currentPad = agentRow
+    ? { valence: agentRow.valence, arousal: agentRow.arousal, dominance: agentRow.dominance }
+    : { valence: 0, arousal: 0, dominance: 0 };
   const policy = shouldProactive({
     config,
     nowMs,
@@ -81,6 +94,7 @@ export async function evaluateProactive(
     lastUserMessageAtMs: getLastUserMessageAtMs(handle, input.conversationId),
     lastProactiveAtMs: getLastProactiveAtMs(handle, input.agentId),
     proactiveCount24h: countProactive24h(handle, input.agentId, since24h),
+    currentPad,
   });
   if (!policy.allow) {
     return { send: false, reason: policy.reason, message: null };
@@ -148,6 +162,15 @@ export async function evaluateProactive(
         createdAt: input.now,
         updatedAt: input.now,
       })
+      .run();
+    // 主动消息发出后 arousal 回落（说了话就满足一些，不会立刻再发）
+    handle.db
+      .update(agents)
+      .set({
+        currentArousal: Math.max(-1, agentRow!.arousal - 0.3),
+        updatedAt: input.now,
+      })
+      .where(eq(agents.id, input.agentId))
       .run();
     insertProactiveAudit(handle, {
       id: `pam_${randomUUID()}`,
