@@ -1,17 +1,28 @@
 /**
- * 颜文字球球（直接使用作者引擎 @aora-bot/engine，kaomoji/plain 画风）：
- * - dot 角色 + kaomoji 画风（纯颜文字，无气泡）+ 樱粉 ink 覆盖；
- * - 弹簧物理 / 眨眼 / 呼吸 / 注视全由引擎驱动（作者同款"灵动"来源）；
- * - 表情随情绪标签（currentTag）映射到引擎状态；底部测试按钮手动覆盖；
- * - 盒子保留渐变描边框 + 漂浮动画。
+ * 万圣节猫猫（按作者用法驱动 @aora-bot/engine）：
+ * - 安装万圣节主题 + ascii/ansi 画风 + cute 点眼脸（眼+嘴）；
+ * - 角色：Coal / 煤球（作者万圣节系列的 nightcat 形状——圆滚滚小黑猫，
+ *   尖耳朵，身后竖尾巴），ink 用 rgb(62, 56, 116)；
+ * - ascii 系列每帧把角色光栅化成字符网格（明暗映射字符），脸部是像素画，
+ *   眼睛/嘴会随状态 morph 变形；cols+braille 提高符号密度（作者示例同款）；
+ *   入场特效（entryEffects）与 antics 小动作照常；
+ * - 注意：--aora-eye / --aora-rim 的樱粉覆盖只对 vector 渲染器有效，
+ *   ascii 是整体 ink 调色，眼睛与轮廓跟随 body 颜色；
+ * - 表情状态优先级：服务端流驱动（thinking/searching/最终态）> 情绪标签。
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import {
   createCharacter,
+  installTheme,
+  isCharacterState,
   type CharacterController,
   type CharacterState,
 } from '@aora-bot/engine';
+import { HALLOWEEN } from '@aora-bot/engine/themes/halloween';
+
+// 万圣节主题（含煤球 nightcat 等角色形状）安装一次，主题形状才能注册。
+installTheme(HALLOWEEN);
 
 /** 我们的情绪标签 → 作者引擎状态。 */
 const STATE_BY_MOOD: Record<string, CharacterState> = {
@@ -23,25 +34,34 @@ const STATE_BY_MOOD: Record<string, CharacterState> = {
   tense: 'alerting',
 };
 
-/** 测试按钮顺序（与情绪标签一致）。 */
-const TEST_MOODS = ['neutral', 'happy', 'calm', 'curious', 'low', 'tense'];
+/** 樱粉（眼睛颜色覆盖；ascii 渲染器眼睛走 var(--aora-eye) CSS 变量）。 */
+const SAKURA = '#ff9ec6';
 
-export function CharacterPortrait({ mood = 'neutral' }: { mood?: string }) {
+export function CharacterPortrait({
+  mood = 'neutral',
+  state,
+}: {
+  mood?: string;
+  /** 服务端流驱动的引擎状态（thinking/searching/最终态）。 */
+  state?: string | null;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<CharacterController | null>(null);
-  // 测试按钮：override 手动覆盖情绪（null = 恢复跟随 currentTag）
-  const [override, setOverride] = useState<string | null>(null);
 
   // 挂载引擎角色（自带 rAF 弹簧循环）
   useEffect(() => {
     if (!hostRef.current) return;
     const controller = createCharacter(hostRef.current, {
-      shape: 'circle', // 球球（dot 角色的形状）
-      style: 'kaomoji',
-      variant: 'plain',
-      ink: { flat: '#ff9ec6' }, // 樱粉
+      shape: 'nightcat', // 煤球 Coal（作者万圣节系列的黑猫）
+      style: 'ascii', // ASCII 系列：每帧光栅化→字符网格（ANSI 24-bit 色）
+      variant: 'ansi', // ANSI 彩色（作者 ascii 系列默认 variant）
+      styleOptions: { cols: 40, charset: 'braille' }, // 提高符号密度（作者示例同款：braille 2×4 子格合成一字符，密度翻倍）
+      ink: { flat: 'rgb(62, 56, 116)' }, // 猫猫身体色
+      face: 'cute', // 作者默认脸（DEFAULT_FACE）：点眼 + 嘴，无鼻子
       state: STATE_BY_MOOD[mood] ?? 'idle',
       autoPause: true, // 页面隐藏/视口外自动停帧
+      entryEffects: true, // 作者默认：状态切换的入场特效（旋转/弹跳/彩纸）
+      antics: true, // 无人时偶尔小跳/自转（idle/happy/proud）——"灵动"来源
     });
     controllerRef.current = controller;
     return () => {
@@ -51,46 +71,26 @@ export function CharacterPortrait({ mood = 'neutral' }: { mood?: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 情绪（手动覆盖优先）变化时切引擎状态
-  const effectiveMood = override ?? mood;
+  // 状态变化（服务端流 state 优先，其次情绪标签）时切引擎状态
+  const effectiveState = state ?? STATE_BY_MOOD[mood] ?? 'idle';
   useEffect(() => {
-    controllerRef.current?.update({ state: STATE_BY_MOOD[effectiveMood] ?? 'idle' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveMood]);
+    controllerRef.current?.update({
+      state: isCharacterState(effectiveState) ? effectiveState : ('idle' as CharacterState),
+    });
+  }, [effectiveState]);
 
   return (
     <section
-      aria-label="Aiko 的颜文字球球"
-      className="aiko-portrait-frame relative mx-auto w-full shrink-0 max-w-[11rem] sm:max-w-[13rem] overflow-hidden rounded-2xl"
+      aria-label="Aiko 的万圣节猫猫"
+      className="aiko-portrait-frame relative mx-auto w-full shrink-0 max-w-[14rem] sm:max-w-[16rem] overflow-hidden rounded-2xl"
     >
-      <div className="aiko-portrait-float relative flex aspect-[3/4] items-center justify-center px-2">
-        <div ref={hostRef} className="h-full w-full" />
-      </div>
-      {/* 测试按钮（不影响正常情绪驱动逻辑） */}
-      <div className="flex flex-wrap justify-center gap-1 border-t border-neutral-800 px-2 pb-2 pt-1.5">
-        {TEST_MOODS.map((key) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setOverride(key)}
-            aria-label={`测试情绪 ${key}`}
-            className={`rounded px-1.5 py-0.5 text-[10px] ${
-              override === key ? 'bg-sky-600 text-white' : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'
-            }`}
-          >
-            {key}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setOverride(null)}
-          aria-label="恢复自动"
-          className={`rounded px-1.5 py-0.5 text-[10px] ${
-            override === null ? 'bg-sky-600 text-white' : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'
-          }`}
-        >
-          自动
-        </button>
+      <div className="aiko-portrait-float relative flex h-[9rem] items-center justify-center overflow-hidden px-2 sm:h-[10.8rem]">
+        {/* ascii 渲染器眼睛颜色走 var(--aora-eye) CSS 变量（源码确认：eyeToken(FEATURE_TOKEN) = var(--aora-eye, ...)） */}
+        <div
+          ref={hostRef}
+          className="w-full"
+          style={{ '--aora-eye': SAKURA } as CSSProperties}
+        />
       </div>
     </section>
   );

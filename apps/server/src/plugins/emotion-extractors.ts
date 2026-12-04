@@ -1,8 +1,8 @@
 /**
  * Emotion Extractor 插件挂载点（Phase 1）。
  *
- * 情绪抽取决定每轮对话的 PAD 增量方向。内置实现为 emotion-llm-v2
- * （小 LLM 独立抽取，见 chat/emotion-extract.ts）。
+ * 情绪抽取决定每轮对话的 PAD 增量方向与离散标签。内置实现为 emotion-llm-v3
+ * （小 LLM 独立抽取，标签直接透传判定 + prompt 注入当前状态，见 chat/emotion-extract.ts）。
  * 抽取失败返回 null / 抛错均由 pipeline 降级（不产生状态事件、不阻断聊天）。
  */
 
@@ -21,6 +21,7 @@ export type EmotionExtractionResult = {
 export type EmotionExtractorFn = (
   userMessage: string,
   recent: PromptMessage[],
+  current: import('@aiko/shared').AgentEmotionState,
 ) => Promise<EmotionExtractionResult>;
 
 export type EmotionExtractorPlugin = PluginDescriptor & {
@@ -34,7 +35,8 @@ emotionExtractorRegistry.register({
   id: 'builtin.emotion-llm-v2',
   description: '小 LLM 独立抽取（max_tokens≈50），6 分区离散标签，失败降级为无事件',
   create(handle) {
-    return (userMessage, recent) => extractEmotionViaLlm(handle, userMessage, recent);
+    return (userMessage, recent, current) =>
+      extractEmotionViaLlm(handle, userMessage, recent, current);
   },
 });
 

@@ -598,6 +598,12 @@ export type ConversationListResponse = z.infer<typeof ConversationListResponseSc
 export type ConversationDeleteResponse = z.infer<typeof ConversationDeleteResponseSchema>;
 export type ConversationCreateResponse = z.infer<typeof ConversationCreateResponseSchema>;
 export type AgentDTO = z.infer<typeof AgentDTOSchema>;
+/** 猫猫立绘表情状态（作者引擎状态名，如 thinking/searching/happy/bored）。 */
+export const AgentPortraitStateSchema = z.object({
+  state: z.string().min(1),
+});
+export type AgentPortraitState = z.infer<typeof AgentPortraitStateSchema>;
+
 export type AgentStateEvent = z.infer<typeof AgentStateEventSchema>;
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 export type LlmConnectionInfo = z.infer<typeof LlmConnectionInfoSchema>;

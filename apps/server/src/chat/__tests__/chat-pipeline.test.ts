@@ -57,6 +57,12 @@ const extractLow5: EmotionExtractor = async () => ({ tag: 'low', intensity: 5, r
 /** 抽取器 fake:始终返回 null(抽取失败降级)。 */
 const extractNull: EmotionExtractor = async () => null;
 
+/** 抽取器 fake:neutral|3。 */
+const extractNeutral3: EmotionExtractor = async () => ({ tag: 'neutral', intensity: 3, reason: '普通对话' });
+
+/** 抽取器 fake:happy|4(被夸奖)。 */
+const extractHappy4: EmotionExtractor = async () => ({ tag: 'happy', intensity: 4, reason: '被夸奖' });
+
 function zeroAgentState(nowIso = NOW): void {
   handle.db.update(agents).set({
     currentValence: 0,
@@ -118,7 +124,7 @@ describe('chat pipeline (方案 1:聊天前独立情绪抽取)', () => {
     const event = handle.sqlite
       .prepare('SELECT * FROM state_events WHERE trigger_message_id = ?')
       .get(pipeline.userMessageId) as Record<string, unknown>;
-    expect(event.rule_version).toBe('emotion-llm-v2');
+    expect(event.rule_version).toBe('emotion-llm-v3');
     expect(event.discrete_tag).toBe('low');
     expect(event.source).toBe('user_message');
 
@@ -129,6 +135,81 @@ describe('chat pipeline (方案 1:聊天前独立情绪抽取)', () => {
     expect(agent.currentArousal).toBeCloseTo(-0.15, 5);
     expect(agent.currentDominance).toBeCloseTo(-0.1, 5);
     expect(agent.stateUpdatedAt).toBe(NOW);
+  });
+
+  it('streams portrait state frames: thinking during generation, final emotion state at end', async () => {
+    zeroAgentState();
+    const pipeline = await runChatPipeline(
+      handle, { ...baseBody, clientMessageId: 'client_pipe_portrait' }, NOW,
+      () => fakeLlm('辛苦啦,早点休息。'),
+      undefined,
+      extractLow5, // low → sad 最终态
+    );
+
+    const response = createChatResponse(handle, pipeline, NOW);
+    const sse = await readSse(response);
+
+    // 过程态：生成开始即 thinking
+    const thinkingIdx = sse.indexOf('"state":"thinking"');
+    expect(thinkingIdx).toBeGreaterThan(-1);
+    // 最终态：low → sad，且晚于 thinking
+    const sadIdx = sse.indexOf('"state":"sad"');
+    expect(sadIdx).toBeGreaterThan(-1);
+    expect(sadIdx).toBeGreaterThan(thinkingIdx);
+    // 顺序：thinking 在首个 text-delta 之前
+    const textIdx = sse.indexOf('text-delta');
+    expect(thinkingIdx).toBeLessThan(textIdx);
+  });
+
+  it('discrete tag follows the LLM extraction, not the PAD round-trip', async () => {
+    // agent 已累积正面效价 +0.15；本轮抽取判 low——判定层权威：
+    // discrete_tag 应为 low（而非经 PAD 分区算出的 neutral/curious）
+    handle.db.update(agents).set({
+      currentValence: 0.15,
+      currentArousal: 0,
+      currentDominance: 0,
+      currentTag: 'happy',
+      stateUpdatedAt: NOW,
+      updatedAt: NOW,
+    }).where(eq(agents.id, DEFAULT_AGENT_ID)).run();
+    const body = { ...baseBody, clientMessageId: 'client_pipe_tagauth' };
+    const pipeline = await runChatPipeline(
+      handle, body, NOW,
+      () => fakeLlm('嗯'),
+      undefined,
+      extractLow5, // low → discrete_tag 必须是 low
+    );
+    expect(pipeline.stateEvent?.discreteTag).toBe('low');
+    const agent = handle.db.select().from(agents).where(eq(agents.id, DEFAULT_AGENT_ID)).get()!;
+    expect(agent.currentTag).toBe('low');
+    // PAD 状态仍按数学累积（状态层与判定层解耦）
+    expect(agent.currentValence).toBeLessThan(0.15);
+  });
+
+  it('enriches portrait state with context: late night → drowsy, compliment → shy', async () => {
+    zeroAgentState();
+    // 深夜 23 点 + 中性消息 → drowsy（而非 idle）
+    const nightBody = { ...baseBody, message: '嗯', clientMessageId: 'client_pipe_night' };
+    const nightPipeline = await runChatPipeline(
+      handle, nightBody, '2026-11-12T23:00:00.000Z',
+      () => fakeLlm('嗯。'),
+      undefined,
+      extractNeutral3,
+    );
+    const nightSse = await readSse(createChatResponse(handle, nightPipeline, '2026-11-12T23:00:00.000Z'));
+    expect(nightSse).toContain('"state":"drowsy"');
+
+    // 夸奖消息 + happy 抽取 → shy（而非 happy）
+    zeroAgentState();
+    const praiseBody = { ...baseBody, message: '你好厉害啊', clientMessageId: 'client_pipe_praise' };
+    const praisePipeline = await runChatPipeline(
+      handle, praiseBody, '2026-11-12T12:00:00.000Z',
+      () => fakeLlm('嘿嘿'),
+      undefined,
+      extractHappy4,
+    );
+    const praiseSse = await readSse(createChatResponse(handle, praisePipeline, '2026-11-12T12:00:00.000Z'));
+    expect(praiseSse).toContain('"state":"shy"');
   });
 
   it('emits no state event when extraction returns null', async () => {

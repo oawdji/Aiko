@@ -188,14 +188,19 @@ body::before {
   animation: aiko-bob 6s ease-in-out infinite;
 }
 
-/* 立绘占位框：樱→紫→青渐变描边 */
+/* 立绘占位框：浅青底 */
 .aiko-portrait-frame {
   border: 1.5px solid transparent;
   border-radius: 1rem;
-  background:
-    linear-gradient(rgb(26 23 48 / 0.9), rgb(16 14 28 / 0.92)) padding-box,
-    linear-gradient(160deg, #ff9ec6, #b8a6ff 55%, #7ee9f5) border-box;
+  background: rgb(16, 14, 28);
   box-shadow: 0 8px 28px rgb(150 130 255 / 0.18);
+}
+
+/* 猫猫轮廓线加粗：引擎把身体描边硬编码为 1px（non-scaling-stroke），
+   用 CSS 覆盖 stroke-width。cute 脸的眼睛/嘴都是填充，唯一带 stroke
+   属性的 path 就是轮廓线，属性选择器精准命中，不会误伤五官。 */
+.aiko-portrait-frame svg path[stroke] {
+  stroke-width: 2.5px;
 }
 
 /* 樱花瓣：锥形圆角 + 下落摆动 */

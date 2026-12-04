@@ -22,8 +22,9 @@ describe('isEmotionEngineEnabled', () => {
 });
 
 describe('buildExtraction', () => {
-  it('scales TAG_DELTA by intensity/5', () => {
+  it('scales TAG_DELTA by intensity/5 and carries the tag (判定层透传)', () => {
     const e = buildExtraction('happy', 4, '聊到喜欢的事');
+    expect(e.tag).toBe('happy');
     expect(e.delta.valence).toBeCloseTo(0.2, 5);
     expect(e.delta.arousal).toBeCloseTo(0.16, 5);
     expect(e.delta.dominance).toBeCloseTo(0.08, 5);
@@ -44,7 +45,7 @@ describe('emotion state math', () => {
     expect(clampState(-2)).toBe(-1);
     const { after, delta } = applyEmotion(
       { valence: 0, arousal: 0, dominance: 0 },
-      { delta: { valence: 1, arousal: -1, dominance: 0 }, confidence: 1, evidenceText: '', reason: '' },
+      { tag: 'tense', delta: { valence: 1, arousal: -1, dominance: 0 }, confidence: 1, evidenceText: '', reason: '' },
     );
     expect(after.valence).toBe(EMOTION_DELTA_LIMIT);
     expect(after.arousal).toBe(-EMOTION_DELTA_LIMIT);

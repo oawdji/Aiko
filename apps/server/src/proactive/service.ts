@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { LOCAL_USER_ID, type ProactiveEvaluateResponse } from '@aiko/shared';
-import { conversations, messages } from '../db/schema';
+import { agents, conversations, messages } from '../db/schema';
 import type { DbHandle } from '../db/client';
 import { composePersonaSystem } from '../persona/compose';
 import {
@@ -174,6 +174,11 @@ export async function evaluateProactive(
       content,
       strategy: pick.strategy,
       createdAt: input.now,
+      tag: handle.db
+        .select({ currentTag: agents.currentTag })
+        .from(agents)
+        .where(eq(agents.id, input.agentId))
+        .get()?.currentTag ?? 'neutral',
     },
   };
 }

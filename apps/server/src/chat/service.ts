@@ -24,7 +24,6 @@ import {
   EMOTION_EXTRACTION_VERSION,
   applyEmotion,
   buildExtraction,
-  computeTag,
   isEmotionEngineEnabled,
   type EmotionExtraction,
 } from './emotion-llm';
@@ -86,6 +85,72 @@ export type PersistedUserMessage = {
   agentId: string;
 };
 
+/**
+ * 情绪标签 → 作者引擎立绘状态（与 web 端 STATE_BY_MOOD 同一映射）。
+ * 立绘过程态由流事件驱动（thinking/searching），最终态由本轮情绪决定。
+ */
+const TAG_TO_STATE: Record<string, string> = {
+  neutral: 'idle',
+  happy: 'happy',
+  calm: 'humming',
+  curious: 'curious',
+  low: 'sad',
+  tense: 'alerting',
+};
+
+/**
+ * 无情绪标签时的立绘最终态兜底（按三维情绪粗分）。
+ * 有标签时优先走 TAG_TO_STATE；过程态（thinking/searching）由流事件驱动。
+ * 补中间区：温和正面→humming、温和负面→sad、中性高唤醒→curious。
+ */
+function portraitStateFromEmotion(tag: string | null, v: number, a: number): string {
+  if (tag && TAG_TO_STATE[tag]) return TAG_TO_STATE[tag];
+  if (v > 0.4 && a > 0.6) return 'bouncing';
+  if (v < -0.4 && a > 0.6) return 'angry';
+  if (v < -0.4) return 'sad';
+  if (v > 0.4) return 'happy';
+  if (v >= 0.1 && a <= 0.1) return 'humming'; // 温和正面 + 平静
+  if (v <= -0.1 && a <= 0.1) return 'sad'; // 温和负面 + 平静
+  if (Math.abs(v) < 0.1 && a > 0.3) return 'curious'; // 中性效价 + 高唤醒
+  return 'idle';
+}
+
+/**
+ * 立绘状态丰富化：在情绪派生态基础上叠加上下文信号。
+ * 优先级：上下文覆盖 > 情绪派生（深夜犯困 > idle；被夸害羞 > happy；读书专注 > idle）。
+ */
+function enrichPortraitState(
+  base: string,
+  ctx: {
+    localHour: number;
+    userMessage: string;
+    isReading: boolean;
+    lastMessageAt: string | null;
+    nowMs: number;
+  },
+): string {
+  // 深夜：22:00-08:00 + 基础态为 idle/sad → drowsy/sleeping
+  if (ctx.localHour >= 22 || ctx.localHour < 8) {
+    if (base === 'idle') return 'drowsy';
+    if (base === 'sad') return 'sleeping';
+  }
+  // 夸奖：用户消息含夸赞同义词 → shy（脸红，不是单纯开心）
+  if (/好厉害|真聪明|好可爱|好漂亮|真棒|太厉害了|好厉害啊|你真行|好聪明/.test(ctx.userMessage)) {
+    if (base === 'happy' || base === 'idle') return 'shy';
+  }
+  // 读书：书架有活跃阅读会话 → reading（专注）
+  if (ctx.isReading && (base === 'idle' || base === 'humming')) return 'reading';
+  // 长时间沉默后首条消息（> 24h）→ celebrate（久别重逢）
+  if (
+    ctx.lastMessageAt &&
+    ctx.nowMs - Date.parse(ctx.lastMessageAt) > 24 * 3600_000 &&
+    base === 'idle'
+  ) {
+    return 'celebrate';
+  }
+  return base;
+}
+
 export type ChatStateEventData = {
   id: string;
   /** user_message/assistant_message 必填；time_decay/manual/chapter_finished 为 null。 */
@@ -108,6 +173,8 @@ export type ChatPipelineResult = {
   llm: LlmStreamHandle;
   /** 聊天前独立抽取已落库的状态事件（可能为 null = 引擎关/抽取失败降级）。 */
   stateEvent: ChatStateEventData | null;
+  /** 发起本轮时的 agent 情绪标签（无状态事件时立绘最终态的兜底）。 */
+  agentTag: string | null;
   /** fire-and-forget 的事实抽取 promise，route 不 await；仅测试用 */
   memoryExtraction?: Promise<number>;
   /** 重新生成成功后才标记为 SUPERSEDED 的旧回复。 */
@@ -125,6 +192,8 @@ export type LlmStreamHandle = {
 export type EmotionExtractor = (
   userMessage: string,
   recent: PromptMessage[],
+  /** 当前累积 PAD 状态（供抽取 prompt 注入，模型感知情绪积累程度）。 */
+  current: AgentEmotionState,
 ) => Promise<{ tag: string; intensity: number; reason: string } | null>;
 
 export type LlmStreamFactory = (prompt: {
@@ -253,7 +322,9 @@ export function applyStateEvent(
     resolveDecayConfig(agent.decayHalfLifeHours),
   );
   const { after, delta } = applyEmotion(before, params.extraction);
-  const discreteTag = computeTag(after);
+  // 判定层权威：LLM 抽取标签直接透传（不再经 PAD 往返分区——往返会把
+  // LLM 的判断洗进数学里，如"已低落 + 一次骂"经分区可能变 curious）。
+  const discreteTag = params.extraction.tag;
   const id = `state_${randomUUID()}`;
 
   handle.sqlite.transaction(() => {
@@ -450,13 +521,23 @@ export async function runChatPipeline(
     existing?.supersededMessageId,
   );
 
+  // 当前累积状态（抽取 prompt 注入 + prompt 情绪行共用；提前于抽取查询）
+  const agentRow = handle.db.select().from(agents).where(eq(agents.id, persisted.agentId)).get();
+  const currentPad: AgentEmotionState = agentRow
+    ? {
+        valence: agentRow.currentValence,
+        arousal: agentRow.currentArousal,
+        dominance: agentRow.currentDominance,
+      }
+    : { valence: 0, arousal: 0, dominance: 0 };
+
   // 方案 1：聊天前独立抽取情绪 → 落库状态事件（失败降级不产生事件）
   // 重新生成复用已有 user 消息：情绪已随原消息抽取过，不再重复
   let stateEvent: ChatStateEventData | null = null;
   if (isEmotionEngineEnabled() && !existing) {
     try {
       const extractor = emotionExtractor ?? getDefaultEmotionExtractor(handle);
-      const raw = await extractor(body.message, recent);
+      const raw = await extractor(body.message, recent, currentPad);
       if (raw && isDataGenerationCurrent(handle, dataGeneration)) {
         const extraction = buildExtraction(raw.tag as EmotionTag, raw.intensity, raw.reason);
         stateEvent = applyStateEvent(handle, {
@@ -508,11 +589,15 @@ export async function runChatPipeline(
   );
 
   // Prompt 注入当前情绪（含本轮抽取后的展示态）——事实收集，文本块由插件生成
-  const agentRow = handle.db.select().from(agents).where(eq(agents.id, persisted.agentId)).get();
-  const emotionFacts = agentRow
+  // 抽取已生效时重查 agents 行（emotionFacts 需要本轮后的 tag/展示态）
+  const rowForEmotion = stateEvent
+    ? handle.db.select().from(agents).where(eq(agents.id, persisted.agentId)).get()
+    : agentRow;
+  const emotionFacts = rowForEmotion
     ? {
-        display: computeDisplayState(agentRow, now),
-        tag: agentRow.currentTag as EmotionTag,
+        display: computeDisplayState(rowForEmotion, now),
+        tag: (stateEvent?.discreteTag ??
+          rowForEmotion.currentTag) as EmotionTag,
       }
     : null;
   // S3c：检索 Top-K active 记忆注入 system（语义 + 情感一致性 + 时间），F18 删除即失效
@@ -639,6 +724,7 @@ export async function runChatPipeline(
     memory: memoryClient,
     llm,
     stateEvent,
+    agentTag: agentRow?.currentTag ?? null,
     memoryExtraction,
     supersededMessageId: existing?.supersededMessageId,
     dataGeneration,
@@ -651,6 +737,38 @@ export function createChatResponse(
   pipeline: ChatPipelineResult,
   now: string,
 ): Response {
+  // 本轮立绘最终态：情绪派生 → 上下文丰富化（深夜 drowsy、被夸 shy、读书 reading…）
+  const baseState = pipeline.stateEvent
+    ? TAG_TO_STATE[pipeline.stateEvent.discreteTag] ??
+      portraitStateFromEmotion(
+        pipeline.stateEvent.discreteTag,
+        pipeline.stateEvent.after.valence,
+        pipeline.stateEvent.after.arousal,
+      )
+    : portraitStateFromEmotion(pipeline.agentTag, 0, 0);
+  const nowMs = Date.parse(now);
+  const localHour = new Date(nowMs).getHours();
+  const lastMsgRow = handle.db
+    .select({ lastMessageAt: conversations.lastMessageAt })
+    .from(conversations)
+    .where(eq(conversations.id, pipeline.conversationId))
+    .get();
+  const isReading = (() => {
+    try {
+      return !!handle.sqlite
+        .prepare("SELECT 1 FROM reading_sessions WHERE agent_id = ? AND status = 'active' LIMIT 1")
+        .get(pipeline.agentId);
+    } catch {
+      return false; // 表不存在（测试库无书架插件）——降级为非阅读态
+    }
+  })();
+  const finalState = enrichPortraitState(baseState, {
+    localHour,
+    userMessage: pipeline.userMessage,
+    isReading,
+    lastMessageAt: lastMsgRow?.lastMessageAt ?? null,
+    nowMs,
+  });
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       // 流开头补发状态事件（事件已在 runChatPipeline 落库）
@@ -678,8 +796,20 @@ export function createChatResponse(
         });
       }
 
+      // 立绘过程态：生成中 thinking，工具调用切 searching，最终态收尾。
+      const portrait = (state: string) => {
+        writer.write({
+          type: 'data-agent-portrait-state',
+          data: { state },
+          id: `portrait_${pipeline.userMessageId}`,
+        });
+      };
+      portrait('thinking');
+
       try {
         for await (const chunk of iterateLlmChunks(pipeline.llm.toUimessageStream())) {
+          // 工具调用过程态（流式实时）
+          if (chunk.type === 'tool-input-available') portrait('searching');
           writer.write(chunk);
         }
 
@@ -696,6 +826,8 @@ export function createChatResponse(
           supersededMessageId: pipeline.supersededMessageId,
         });
         if (!assistantMessageId) return;
+        // 立绘最终态：回复完成后收尾（过程态 thinking → 最终情绪态）。
+        portrait(finalState);
         void publishEvent('response_completed', {
           conversationId: pipeline.conversationId,
           agentId: pipeline.agentId,
@@ -715,6 +847,7 @@ export function createChatResponse(
           }
         }
       } catch {
+        portrait('idle'); // 生成失败：表情从 thinking 落回
         writer.write({
           type: 'error',
           errorText: 'LLM request failed. Please check your settings or retry.',

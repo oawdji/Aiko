@@ -2,22 +2,24 @@ import type { AgentEmotionState, EmotionTag } from '@aiko/shared';
 
 /**
  * PAD 情绪状态数学模块：
- * applyEmotion（增量截断 + 状态更新）/ computeTag（离散标签分区）/ clampState。
- * 情绪抽取已改为聊天前独立 LLM 小调用（emotion-extract.ts），
- * 不再依赖回复内嵌标记协议。
+ * applyEmotion（增量截断 + 状态更新）/ buildExtraction（LLM 判定 → PAD 增量）。
+ *
+ * 判定与状态解耦（v3）：
+ * - LLM 抽取的标签+强度直接作为 discreteTag/currentTag 展示（判定层，不经数学往返）；
+ * - PAD 三维只做累积+衰减（状态层），消费者是 prompt 情绪行与立绘最终态映射；
+ * - computeTag 仅剩展示兜底（display 行），不再是判定权威。
  * EMOTION_ENGINE=off 时关闭：不调用抽取、不产生事件。
  */
 
 /** 抽取方式变更时递增(state_events.rule_version)。 */
-export const EMOTION_EXTRACTION_VERSION = 'emotion-llm-v2';
+export const EMOTION_EXTRACTION_VERSION = 'emotion-llm-v3';
 
 /** 单次事件 delta 上限(沿用原 §10.5 语义)。 */
 export const EMOTION_DELTA_LIMIT = 0.3;
 
-/** 离散标签分区阈值(沿用原 §10.7 语义)。 */
-const TAG_THRESHOLD = 0.05;
-
 export type EmotionExtraction = {
+  /** LLM 直接判定的标签（判定层权威，直接落 discreteTag/currentTag）。 */
+  tag: EmotionTag;
   delta: AgentEmotionState;
   confidence: number;
   evidenceText: string;
@@ -38,7 +40,7 @@ export function isEmotionEngineEnabled(): boolean {
   return process.env.EMOTION_ENGINE !== 'off';
 }
 
-/** 将抽取结果（标签+强度）换算为 PAD 增量 EmotionExtraction。 */
+/** 将抽取结果（标签+强度）换算为 PAD 增量 EmotionExtraction（tag 透传，判定层权威）。 */
 export function buildExtraction(
   tag: EmotionTag,
   intensity: number,
@@ -47,6 +49,7 @@ export function buildExtraction(
   const scale = intensity / 5;
   const base = TAG_DELTA[tag];
   return {
+    tag,
     delta: {
       valence: Number((base.valence * scale).toFixed(4)),
       arousal: Number((base.arousal * scale).toFixed(4)),
@@ -57,6 +60,9 @@ export function buildExtraction(
     reason,
   };
 }
+
+/** 离散标签分区（仅展示兜底用；判定权威是 LLM 抽取标签，不再经此往返）。 */
+const TAG_THRESHOLD = 0.05;
 
 export function clampState(value: number): number {
   return Math.min(1, Math.max(-1, value));

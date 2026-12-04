@@ -10,10 +10,15 @@ type Props = {
 };
 
 export function MessageList({ messages, onRegenerate, disabled }: Props) {
+  // 过滤掉只有 data part（立绘态/状态事件）没有 text part 的幽灵消息——
+  // portrait('thinking') 在 text-start 前写入 data part，偶尔创建空气泡
+  const visibleMessages = messages.filter((m) =>
+    m.parts.some((p) => p.type === 'text'),
+  );
   const lastAssistantIndex = (() => {
     if (!onRegenerate) return -1;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i]!.role === 'assistant') return i;
+    for (let i = visibleMessages.length - 1; i >= 0; i--) {
+      if (visibleMessages[i]!.role === 'assistant') return i;
     }
     return -1;
   })();
@@ -23,12 +28,12 @@ export function MessageList({ messages, onRegenerate, disabled }: Props) {
       aria-label="消息列表"
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-4"
     >
-      {messages.length === 0 ? (
+      {visibleMessages.length === 0 ? (
         <p className="m-auto max-w-xs text-center text-sm text-neutral-500">
           ✧ 还没有消息。在下方输入，开始对话。
         </p>
       ) : (
-        messages.map((message, index) => (
+        visibleMessages.map((message, index) => (
           <div key={message.id} className="flex flex-col gap-1">
             <MessageItem message={message} />
             {index === lastAssistantIndex && index === messages.length - 1 && (

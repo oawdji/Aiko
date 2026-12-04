@@ -11,6 +11,7 @@ import { MessageComposer } from '../chat/components/MessageComposer';
 import { MessageList } from '../chat/components/MessageList';
 import { useAgentChat } from '../chat/hooks/use-agent-chat';
 import { extractStateEvents } from '../chat/utils/extract-state-events';
+import { extractPortraitState } from '../chat/utils/extract-portrait-state';
 import { DevChecklist } from './DevChecklist';
 import { CharacterPortrait } from './CharacterPortrait';
 import { SakuraLayer } from './SakuraLayer';
@@ -52,12 +53,15 @@ function ChatTranscript({
   agentId,
   onStatus,
   onUpdated,
+  onPortraitState,
 }: {
   restoredMessages: ChatMessageDTO[];
   conversationId: string;
   agentId: string;
   onStatus: (status: ChatStatus) => void;
   onUpdated: () => void;
+  /** 流式立绘表情态上报（thinking/searching/最终态）。 */
+  onPortraitState: (state: string | null) => void;
 }) {
   const { messages, sendMessage, status, stop, error, regenerate } = useAgentChat({
     restoredMessages,
@@ -78,6 +82,12 @@ function ChatTranscript({
       agentStateStore.applyStateEvent(latest);
     }
   }, [stateEvents]);
+
+  // 立绘表情态：流式 data part 驱动，向上上报最新状态
+  const portraitState = extractPortraitState(messages);
+  useEffect(() => {
+    onPortraitState(portraitState);
+  }, [portraitState, onPortraitState]);
 
   useEffect(() => {
     const previous = statusRef.current;
@@ -145,6 +155,30 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
   >([]);
 
   const isBusy = chatStatus === 'submitted' || chatStatus === 'streaming';
+
+  // 立绘表情态：ChatTranscript 从流式 data part 上报（thinking/searching/最终态）
+  const [portraitState, setPortraitState] = useState<string | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+  const handlePortraitState = useCallback((state: string | null) => {
+    lastActivityRef.current = Date.now(); // 任何流活动刷新闲置时钟
+    setPortraitState(state);
+  }, []);
+
+  // bored：Aiko 等用户回话——非生成中且 5 分钟无任何流活动
+  useEffect(() => {
+    const IDLE_BORED_MS = 5 * 60_000;
+    const timer = window.setInterval(() => {
+      const busy = chatStatus === 'submitted' || chatStatus === 'streaming';
+      if (busy) {
+        lastActivityRef.current = Date.now();
+        return;
+      }
+      if (Date.now() - lastActivityRef.current > IDLE_BORED_MS) {
+        setPortraitState((s) => (s === 'bored' ? s : 'bored'));
+      }
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [chatStatus]);
 
   const loadHistory = useCallback(
     (signal?: AbortSignal) => {
@@ -464,6 +498,7 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
             agentId={bootstrap.agent.id}
             onStatus={setChatStatus}
             onUpdated={refreshHistory}
+            onPortraitState={handlePortraitState}
           />
           {opening && (
             <div className="absolute inset-0 flex items-center justify-center bg-neutral-950/70 text-sm text-neutral-300">
@@ -499,7 +534,7 @@ export function ChatView({ bootstrap }: { bootstrap: BootstrapResponse }) {
             关闭
           </button>
         </div>
-        <CharacterPortrait mood={bootstrap.agent.currentTag} />
+        <CharacterPortrait mood={bootstrap.agent.currentTag} state={portraitState} />
         <StatusPanel agentId={bootstrap.agent.id} conversationId={session.id} />
         <StatusTimeline agentId={bootstrap.agent.id} />
         <DevChecklist />

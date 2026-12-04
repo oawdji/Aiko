@@ -22,6 +22,8 @@ export const ProactiveMessageInfoSchema = z.object({
   content: z.string(),
   strategy: ProactiveStrategySchema,
   createdAt: z.string(),
+  /** 主动消息发出时的 agent 情绪标签（驱动立绘最终态）。 */
+  tag: z.string().optional(),
 });
 
 /** evaluate 响应：send=false 时 message 为 null（无状态、不补发）。 */
@@ -35,6 +37,8 @@ export const ProactiveEvaluateResponseSchema = z.object({
       content: z.string(),
       strategy: ProactiveStrategySchema,
       createdAt: z.string(),
+      /** 主动消息发出时的 agent 情绪标签（驱动立绘最终态）。 */
+      tag: z.string().optional(),
     })
     .nullable(),
 });
