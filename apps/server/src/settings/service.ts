@@ -145,9 +145,11 @@ function toConnectionInfo(settings: EffectiveLlmSettings): LlmConnectionInfo {
 }
 
 export function getSettingsResponse(handle: DbHandle): SettingsResponse {
+  const searchKey = readSettingValue(handle, 'search_api_key');
   return SettingsResponseSchema.parse({
     settings: readAppSettings(handle),
     llm: toConnectionInfo(resolveEffectiveLlmSettings(handle)),
+    searchApiKeyConfigured: typeof searchKey === 'string' && searchKey.length > 0,
     memory: getMemoryRetrievalStatus(),
   });
 }
@@ -196,6 +198,13 @@ export function updateSettings(
       clearSettingValue(handle, LLM_API_KEY_KEY);
     } else {
       writeSettingValue(handle, LLM_API_KEY_KEY, body.llmApiKey, now);
+    }
+  }
+  if (body.searchApiKey !== undefined) {
+    if (body.searchApiKey === null) {
+      clearSettingValue(handle, 'search_api_key');
+    } else {
+      writeSettingValue(handle, 'search_api_key', body.searchApiKey, now);
     }
   }
 

@@ -46,6 +46,7 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [searchApiKey, setSearchApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -85,6 +86,7 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
       setBaseUrl(settings.llm.baseUrl);
       setModel(settings.llm.model);
       setApiKey('');
+      setSearchApiKey('');
       setProactive(settings.settings.proactive);
       setInnerLife(settings.settings.innerLife);
       setNotice(null);
@@ -109,6 +111,7 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
         llmBaseUrl: baseUrl || undefined,
         llmModel: model || undefined,
         llmApiKey: apiKey ? apiKey : undefined,
+        searchApiKey: searchApiKey ? searchApiKey : undefined,
         proactive: {
           enabled: proactive.enabled,
           arousalThreshold: Number(proactive.arousalThreshold),
@@ -387,6 +390,22 @@ export function SettingsDialog({ open, settings, onSaved, onClose }: Props) {
               onChange={(event) => setApiKey(event.target.value)}
               type="password"
               placeholder={settings?.llm.apiKeyConfigured ? '留空保持现有 Key 不变' : 'sk-...'}
+              className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm outline-none focus:border-sky-500"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-sm text-neutral-400">
+              网页搜索 API Key（Tavily）
+              {settings?.searchApiKeyConfigured && (
+                <span className="ml-2 text-emerald-400">已配置</span>
+              )}
+            </span>
+            <input
+              value={searchApiKey}
+              onChange={(event) => setSearchApiKey(event.target.value)}
+              type="password"
+              placeholder={settings?.searchApiKeyConfigured ? '留空保持现有 Key 不变' : 'tvly-...（tavily.com 注册，免费 1000 次/月）'}
               className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm outline-none focus:border-sky-500"
             />
           </label>

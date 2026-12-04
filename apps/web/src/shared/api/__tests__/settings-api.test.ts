@@ -17,6 +17,7 @@ const okSettings = SettingsResponseSchema.parse({
     apiKeyConfigured: true,
     apiKeyHint: '****1234',
   },
+  searchApiKeyConfigured: false,
 });
 
 function jsonResponse(body: unknown, status = 200) {

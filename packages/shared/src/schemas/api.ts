@@ -191,6 +191,7 @@ export const UpdateSettingsRequestBodySchema = z
     llmBaseUrl: z.string().url().optional(),
     llmModel: z.string().min(1).optional(),
     llmApiKey: z.string().min(1).nullable().optional(),
+    searchApiKey: z.string().min(1).nullable().optional(),
     proactive: ProactiveSettingsSchema.partial().optional(),
     innerLife: InnerLifeSettingsSchema.partial().optional(),
   })
@@ -355,6 +356,8 @@ export const MemoryRetrievalStatusSchema = z.object({
 export const SettingsResponseSchema = z.object({
   settings: AppSettingsSchema,
   llm: LlmConnectionInfoSchema,
+  /** 网页搜索 API key 是否已配置（工具 web_search 可用）。 */
+  searchApiKeyConfigured: z.boolean(),
   memory: MemoryRetrievalStatusSchema.optional(),
 });
 
