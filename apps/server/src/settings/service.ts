@@ -57,7 +57,7 @@ export function readInnerLife(handle: DbHandle): { diary: boolean; dreams: boole
   };
 }
 
-function readSettingValue(handle: DbHandle, key: string): unknown {
+export function readSettingValue(handle: DbHandle, key: string): unknown {
   const row = handle.db
     .select()
     .from(appSettings)

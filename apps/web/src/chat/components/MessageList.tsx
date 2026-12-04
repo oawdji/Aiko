@@ -10,10 +10,12 @@ type Props = {
 };
 
 export function MessageList({ messages, onRegenerate, disabled }: Props) {
-  // 过滤掉只有 data part（立绘态/状态事件）没有 text part 的幽灵消息——
+  // 过滤掉只有 data part（立绘态/状态事件）没有 text/tool part 的幽灵消息——
   // portrait('thinking') 在 text-start 前写入 data part，偶尔创建空气泡
   const visibleMessages = messages.filter((m) =>
-    m.parts.some((p) => p.type === 'text'),
+    m.parts.some((p) =>
+      p.type === 'text' || p.type === 'tool-input-available' || p.type === 'tool-output-available',
+    ),
   );
   const lastAssistantIndex = (() => {
     if (!onRegenerate) return -1;

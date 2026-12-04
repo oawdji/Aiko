@@ -3,6 +3,7 @@ import { and, desc, eq, ne } from 'drizzle-orm';
 import {
   createUIMessageStream,
   createUIMessageStreamResponse,
+  isStepCount,
   streamText,
   type UIMessageChunk,
 } from 'ai';
@@ -44,6 +45,8 @@ import { isDebugModeEnabled } from '../settings/service';
 import { promptSnapshots } from '../db/schema';
 import type { CompleteFn } from '../extraction/types';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
+import { builtinTools, buildSearchTool } from '../tools';
+import { readSettingValue } from '../settings/service';
 
 export type { MemoryClient };
 
@@ -460,6 +463,12 @@ export function createDefaultLlmStreamFactory(handle: DbHandle): LlmStreamFactor
       if (!settings.apiKey) {
         throw new LlmRequestFailedError('LLM API key is not configured');
       }
+      // 工具集：内置工具 + 条件注册搜索工具（需 API key）
+      const searchKey =
+        (readSettingValue(handle, 'search_api_key') as string | null) ??
+        process.env.SEARCH_API_KEY?.trim() ??
+        null;
+      const tools = { ...builtinTools, ...buildSearchTool(searchKey) };
       const result = streamText({
         model: getChatModel({
           baseUrl: settings.baseUrl,
@@ -468,6 +477,8 @@ export function createDefaultLlmStreamFactory(handle: DbHandle): LlmStreamFactor
         }),
         system,
         messages: prompt,
+        tools: tools as Record<string, never>,
+        stopWhen: isStepCount(5), // 允许多轮工具调用（工具结果 → LLM 第二轮回复）
       });
       return {
         text: result.text,
