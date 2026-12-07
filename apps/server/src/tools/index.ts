@@ -135,6 +135,7 @@ export function buildSearchTool(apiKey: string | null): Record<string, ToolDefin
               query,
               max_results: 3,
             }),
+            signal: AbortSignal.timeout(15_000), // Tavily 挂起时避免 LLM 流卡死
           });
           if (!res.ok) return `搜索失败：HTTP ${res.status}`;
           const data = await res.json() as { results?: Array<{ title: string; content: string }> };
