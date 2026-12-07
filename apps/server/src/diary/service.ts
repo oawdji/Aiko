@@ -10,7 +10,7 @@ import { publishEvent } from '../plugins/event-bus';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 import { getPrompt } from '../prompts';
 import { createCompleteFn, CompleteFn } from '../util/llm';
-import { dayBounds, yesterdayLocalDate } from '../util/date';
+import { dayBounds, localDateString, yesterdayLocalDate } from '../util/date';
 
 /**
  * 日记（虚拟人内心生活，Phase 1）：
@@ -169,6 +169,40 @@ export async function ensureDiaryForDate(
   }
   void publishEvent('diary_created', { agentId, diaryId: id, date });
   return { created: true, diaryId: id, reason: 'generated' };
+}
+
+/** bootstrap 补写窗口（天）：最近 N 天内有消息但没日记的日子都补写。 */
+export const DIARY_BACKFILL_WINDOW_DAYS = 7;
+
+/** 最近 N 天内有消息但没日记的日子（从旧到新）。 */
+function missingDiaryDates(handle: DbHandle, agentId: string, now: string): string[] {
+  const today = localDateString(now);
+  const dates: string[] = [];
+  for (let i = 1; i <= DIARY_BACKFILL_WINDOW_DAYS; i += 1) {
+    const date = localDateString(
+      new Date(Date.parse(now) - i * 24 * 3600_000).toISOString(),
+    );
+    if (date >= today) continue;
+    if (hasDiaryForDate(handle, agentId, date)) continue;
+    if (!hasMessagesOnDate(handle, agentId, date)) continue;
+    dates.push(date);
+  }
+  return dates;
+}
+
+/**
+ * bootstrap 惰性入口：补写最近 7 天内所有缺失的日记（fire-and-forget）。
+ * 幂等：已有日记的日子跳过；从旧到新补写（叙事连贯）；LLM 失败静默跳过。
+ */
+export async function ensureMissingDiaries(
+  handle: DbHandle,
+  agentId: string,
+  now: string,
+  deps: DiaryGenerateDeps = {},
+): Promise<void> {
+  for (const date of missingDiaryDates(handle, agentId, now)) {
+    await ensureDiaryForDate(handle, agentId, date, now, deps).catch(() => undefined);
+  }
 }
 
 /** bootstrap 惰性入口：补写昨天的日记（fire-and-forget，失败仅日志）。 */

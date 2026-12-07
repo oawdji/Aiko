@@ -13,7 +13,7 @@ import { publishEvent } from '../plugins/event-bus';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 import { getPrompt } from '../prompts';
 import { createCompleteFn, type CompleteFn } from '../util/llm';
-import { dayBounds, yesterdayLocalDate } from '../util/date';
+import { dayBounds, localDateString, yesterdayLocalDate } from '../util/date';
 
 /**
  * 梦境（bookshelf-dream-design.md Phase C）：
@@ -218,6 +218,53 @@ export async function ensureDreamForDate(
   }
   void publishEvent('dream_created', { agentId, dreamId: id, date });
   return { created: true, dreamId: id, reason: 'generated' };
+}
+
+/** bootstrap 补写窗口（天）：最近 N 天内消息 ≥5 条但没梦的日子都补写。 */
+export const DREAM_BACKFILL_WINDOW_DAYS = 7;
+
+/** 某天的消息数。 */
+function messagesCountOnDate(handle: DbHandle, agentId: string, date: string): number {
+  const { startIso, endIso } = dayBounds(date);
+  const row = handle.db
+    .select({ n: sql<number>`COUNT(*)` })
+    .from(messages)
+    .where(
+      sql`${messages.agentId} = ${agentId} AND ${messages.createdAt} >= ${startIso} AND ${messages.createdAt} <= ${endIso}`,
+    )
+    .get();
+  return row?.n ?? 0;
+}
+
+/** 最近 N 天内消息 ≥5 条但没梦的日子（从旧到新）。 */
+function missingDreamDates(handle: DbHandle, agentId: string, now: string): string[] {
+  const today = localDateString(now);
+  const dates: string[] = [];
+  for (let i = 1; i <= DREAM_BACKFILL_WINDOW_DAYS; i += 1) {
+    const date = localDateString(
+      new Date(Date.parse(now) - i * 24 * 3600_000).toISOString(),
+    );
+    if (date >= today) continue;
+    if (hasDreamForDate(handle, agentId, date)) continue;
+    if (messagesCountOnDate(handle, agentId, date) < 5) continue;
+    dates.push(date);
+  }
+  return dates;
+}
+
+/**
+ * bootstrap 惰性入口：补写最近 7 天内所有缺失的梦（fire-and-forget）。
+ * 幂等：已有梦的日子跳过；从旧到新补写；掷骰/LLM 失败静默跳过。
+ */
+export async function ensureMissingDreams(
+  handle: DbHandle,
+  agentId: string,
+  now: string,
+  deps: DreamGenerateDeps = {},
+): Promise<void> {
+  for (const date of missingDreamDates(handle, agentId, now)) {
+    await ensureDreamForDate(handle, agentId, date, now, deps).catch(() => undefined);
+  }
 }
 
 /** bootstrap 惰性入口：补写昨天的梦（fire-and-forget，失败仅日志）。 */
