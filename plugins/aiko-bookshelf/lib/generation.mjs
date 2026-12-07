@@ -299,7 +299,7 @@ export async function extractChapterEmotion(deps, sessionId, chapter) {
         `\n本章内容（节选）：\n${chapterText}`,
         '\n你读完这一章后的情绪是：',
       ].join('\n'),
-      maxOutputTokens: 60,
+      maxOutputTokens: 500, // 推理模型（deepseek-flash）会先花 token 在 reasoning_content 上，60 不够导致 content 为空
       timeoutMs: 20_000,
     });
     const parsed = api.emotion.parseChapterEmotion(raw);

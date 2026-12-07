@@ -32,6 +32,15 @@ export function StatusTimeline({ agentId }: { agentId: string }) {
     if (expanded) void loadFirst();
   }, [expanded, loadFirst]);
 
+  // 展开时每 30 秒轮询——章节读完等场景写入的新事件自动出现
+  useEffect(() => {
+    if (!expanded) return;
+    const timer = window.setInterval(() => {
+      void loadFirst();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [expanded, loadFirst]);
+
   const loadMore = useCallback(async () => {
     if (!nextBeforeId) return;
     setLoading(true);
