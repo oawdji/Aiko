@@ -1,5 +1,5 @@
 import type { BootstrapResponse } from '@aiko/shared';
-import { createStore, useStore, type Store } from './create-store';
+import { createStore, type Store } from './create-store';
 
 export type ConversationStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -49,7 +49,3 @@ export const conversationStore: ConversationStore = (() => {
       }),
   };
 })();
-
-export function useConversationStore<R>(selector: (state: ConversationStoreState) => R): R {
-  return useStore(conversationStore, selector);
-}

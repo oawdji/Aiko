@@ -7,6 +7,7 @@ import {
 import type { DbHandle } from '../db/client';
 import { diaryEntries, messages, stateEvents } from '../db/schema';
 import { publishEvent } from '../plugins/event-bus';
+import { composePersonaSystem } from '../persona/compose';
 import { getDataGeneration, isDataGenerationCurrent } from '../data-control/generation';
 import { getPrompt } from '../prompts';
 import { createCompleteFn, CompleteFn } from '../util/llm';
@@ -130,7 +131,7 @@ export async function ensureDiaryForDate(
   let content: string;
   try {
     const raw = await complete({
-      system: getPrompt('diary_system'),
+      system: `${composePersonaSystem(handle, agentId)}\n\n${getPrompt('diary_system')}`,
       prompt: `日期：${date}\n${moodText}\n\n当天的对话记录：\n${transcript}`,
     });
     content = raw.trim();

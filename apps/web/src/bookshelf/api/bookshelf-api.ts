@@ -1,16 +1,13 @@
 import {
-  BookChunksResponseSchema,
   BookDeleteResponseSchema,
   BookListResponseSchema,
   BookResponseSchema,
   BookUploadResponseSchema,
   ReadingActiveResponseSchema,
   ReadingNoteCreateResponseSchema,
-  ReadingNotesResponseSchema,
   ReadingStartResponseSchema,
   ReadingViewResponseSchema,
   type BookDTO,
-  type BookChunkDTO,
   type ReadingNoteDTO,
   type ReadingNoteInput,
   type ReadingViewDTO,
@@ -36,22 +33,6 @@ export function fetchBook(bookId: string, agentId: string, options: RequestOptio
   return requestJson(
     `/books/${encodeURIComponent(bookId)}?${agentQuery(agentId)}`,
     BookResponseSchema,
-    options,
-  );
-}
-
-export function fetchBookChunks(
-  bookId: string,
-  agentId: string,
-  query: { limit?: number; offset?: number } = {},
-  options: RequestOptions = {},
-) {
-  const params = new URLSearchParams({ agentId });
-  if (query.limit !== undefined) params.set('limit', String(query.limit));
-  if (query.offset !== undefined) params.set('offset', String(query.offset));
-  return requestJson(
-    `/books/${encodeURIComponent(bookId)}/chunks?${params}`,
-    BookChunksResponseSchema,
     options,
   );
 }
@@ -187,13 +168,4 @@ export function addReadingNote(
   }).then((response) => response.note);
 }
 
-export function fetchReadingNotes(
-  sessionId: string,
-  agentId: string,
-  options: RequestOptions = {},
-): Promise<ReadingNoteDTO[]> {
-  return requestJson(sessionPath(sessionId, agentId, 'notes'), ReadingNotesResponseSchema, options)
-    .then((response) => response.notes);
-}
-
-export type { BookDTO, BookChunkDTO, ReadingNoteDTO, ReadingViewDTO };
+export type { BookDTO, ReadingNoteDTO, ReadingViewDTO };

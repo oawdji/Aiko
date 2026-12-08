@@ -169,8 +169,8 @@ describe('proactive strategy 插件挂载点', () => {
 });
 
 describe('emotion extractor 插件挂载点', () => {
-  it('内置 emotion-llm-v2 已注册，默认抽取器可用', () => {
-    expect(emotionExtractorRegistry.get('builtin.emotion-llm-v2')).toBeDefined();
+  it('内置 emotion-llm-v3 已注册，默认抽取器可用', () => {
+    expect(emotionExtractorRegistry.get('builtin.emotion-llm-v3')).toBeDefined();
     const fn = getDefaultEmotionExtractor(handle);
     expect(typeof fn).toBe('function');
   });

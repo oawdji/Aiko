@@ -41,6 +41,7 @@ export function createDefaultExtractComplete(handle: DbHandle): CompleteFn {
       model: getChatModel(config),
       system,
       prompt,
+      maxOutputTokens: 500, // 推理模型（deepseek-flash）会先花 token 在 reasoning_content 上，不给足会导致 content 空 → 事实静默丢失
     });
     return text;
   };

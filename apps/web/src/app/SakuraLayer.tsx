@@ -24,8 +24,8 @@ const PETALS: readonly Petal[] = [
 ];
 
 /**
- * 全屏樱花粒子层：固定定位在内容层之下（-z-10）、夜空层之上，
- * pointer-events-none 不挡交互；prefers-reduced-motion 时整体隐藏。
+ * 全屏樱花粒子层：固定定位在内容层之下（z-[1]，夜空层 body::before 为 z-0）、
+ * 内容之上，pointer-events-none 不挡交互；prefers-reduced-motion 时整体隐藏。
  */
 export function SakuraLayer() {
   return (

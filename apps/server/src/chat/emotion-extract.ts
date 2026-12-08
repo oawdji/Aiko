@@ -4,11 +4,13 @@ import type { DbHandle } from '../db/client';
 import { resolveEffectiveLlmSettings } from '../settings/service';
 import { getChatModel } from '../llm/provider';
 import { getPrompt } from '../prompts';
+import { parseEmotionLine } from '../emotion/parse';
 import type { PromptMessage } from './recent-window';
 
 /**
  * 方案 1：聊天前小调用独立抽取情绪。
- * 与主对话分开调用（max_tokens≈50），不依赖回复内嵌标记，
+ * 与主对话分开调用（maxOutputTokens 500，推理模型需足够 token 输出），
+ * 不依赖回复内嵌标记，
  * 解决多轮历史无标记时协议被上下文模仿覆盖的问题。
  * 判定与状态解耦：LLM 标签直接作为判定权威；prompt 注入当前累积
  * PAD 状态让模型感知"情绪已经积累到什么程度"（渐进性由模型感知实现）。
@@ -40,16 +42,14 @@ function buildExtractUserPrompt(
     : `${stateLine}用户: ${userMessage}\n\n助手收到这条消息后的情绪是：`;
 }
 
-/** 宽松解析：标签|强度|原因；标签或强度非法返回 null。 */
+/** 宽松解析：标签|强度|原因；非法返回 null（实现见 emotion/parse）。 */
 function parseExtractionResponse(text: string): {
   tag: string;
   intensity: number;
   reason: string;
 } | null {
-  const line = text.trim().split('\n').pop() ?? '';
-  const match = /^\s*(happy|calm|curious|neutral|low|tense)\s*\|\s*([1-5])\s*\|\s*(.{0,20})/.exec(line);
-  if (!match) return null;
-  return { tag: match[1]!, intensity: Number(match[2]!), reason: match[3]?.trim() || '情绪抽取' };
+  const parsed = parseEmotionLine(text);
+  return parsed ? { tag: parsed.tag, intensity: parsed.intensity, reason: parsed.reason } : null;
 }
 
 /**

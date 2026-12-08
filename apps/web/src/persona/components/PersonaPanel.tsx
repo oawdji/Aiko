@@ -183,7 +183,7 @@ export function PersonaPanel({ open, onClose }: { open: boolean; onClose: () => 
         )}
 
         <p className="text-[10px] text-neutral-600">
-          人格锚点不可修改；所有调整都经提案确认后版本化生效，可随时回滚。
+          人格锚点正文可直接编辑（保存为新版本）；表达风格调整经提案确认后生效；均可回滚。
         </p>
       </aside>
     </div>

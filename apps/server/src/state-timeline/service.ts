@@ -13,6 +13,9 @@ import { revertToBaseline, resolveDecayConfig } from '../chat/emotion-decay';
 import { computeTag } from '../chat/emotion-llm';
 import { ConversationNotFoundError } from '../conversations/service';
 
+/** 手动重置事件的规则版本（两处落库共用，避免字面量漂移）。 */
+const MANUAL_RESET_RULE_VERSION = 'manual-reset-v1';
+
 /** 重置时指定的会话不存在（state_events 外键要求） */
 export class ResetConversationNotFoundError extends ConversationNotFoundError {}
 
@@ -160,7 +163,7 @@ export function resetAgentState(
       conversationId,
       triggerMessageId: null,
       source: 'manual',
-      ruleVersion: 'manual-reset-v1',
+      ruleVersion: MANUAL_RESET_RULE_VERSION,
       beforeValence: before.valence,
       beforeArousal: before.arousal,
       beforeDominance: before.dominance,
@@ -199,7 +202,7 @@ export function resetAgentState(
       conversationId,
       triggerMessageId: null,
       source: 'manual',
-      ruleVersion: 'manual-reset-v1',
+      ruleVersion: MANUAL_RESET_RULE_VERSION,
       before,
       delta,
       after,

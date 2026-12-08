@@ -18,6 +18,7 @@ import { appSettings } from '../db/schema';
 import { getChatModel } from '../llm/provider';
 import { loadProactiveConfig } from '../proactive/config';
 import { getMemoryRetrievalStatus } from '../chat/memory-client';
+import { DEFAULT_MAX_CONTEXT_MESSAGES } from '../chat/recent-window';
 
 /** §12.4 推导规则失败（maxContextMessages 为奇数等）时抛出，route 映射 400。 */
 export class SettingsValidationError extends Error {
@@ -64,6 +65,14 @@ export function readSettingValue(handle: DbHandle, key: string): unknown {
     .where(eq(appSettings.key, key))
     .get();
   return row ? JSON.parse(row.valueJson) : undefined;
+}
+
+/** 聊天近期窗口大小（用户可调；缺失/非法时回退全局默认 30，钳制 2~200 防呆）。 */
+export function readMaxContextMessages(handle: DbHandle): number {
+  const raw = readSettingValue(handle, MAX_CONTEXT_MESSAGES_KEY);
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_MAX_CONTEXT_MESSAGES;
+  return Math.min(200, Math.max(2, Math.round(n)));
 }
 
 function writeSettingValue(handle: DbHandle, key: string, value: unknown, now: string): void {

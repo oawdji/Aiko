@@ -15,10 +15,10 @@ function textOf(message: UIMessage): string {
 }
 
 /**
- * Phase 0 近期窗口原型：
+ * 近期窗口提取（Phase 0 遗留原型）：
  * 从前端 transport 携带的历史消息中提取 user/assistant 文本，
- * 只保留最近 maxContextMessages 条，作为进入 Prompt 的上下文。
- * MVP 阶段将由数据库查询替代前端携带，本函数保持纯函数可复用。
+ * 只保留最近 maxContextMessages 条。**仅 dev/mock-chat 与测试使用**——
+ * 生产路径是 chat/service.ts 的 loadRecentWindow（数据库查询）。
  */
 export function toPromptWindow(
   messages: UIMessage[],

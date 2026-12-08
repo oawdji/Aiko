@@ -1,8 +1,5 @@
 import { sql } from 'drizzle-orm';
-import {
-  RelationshipStageSchema,
-  type RelationshipStage,
-} from '@aiko/shared';
+import type { RelationshipStage } from '@aiko/shared';
 import type { DbHandle } from '../db/client';
 import { memories } from '../db/schema';
 import { messages } from '../db/schema';
@@ -84,7 +81,7 @@ export function computeRelationshipState(
     totalTurns,
     activeMemories,
     stage,
-    stageLabel: RelationshipStageSchema.options.find((s) => s === stage)!,
+    stageLabel: STAGE_LABELS[stage],
   };
 }
 

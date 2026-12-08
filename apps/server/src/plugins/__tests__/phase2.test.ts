@@ -222,7 +222,7 @@ describe('插件管理 API + 禁用过滤', () => {
     const ids = body.plugins.map((p) => p.id);
     expect(ids).toContain('builtin.emotion-line');
     expect(ids).toContain('emotion_care');
-    expect(ids).toContain('builtin.emotion-llm-v2');
+    expect(ids).toContain('builtin.emotion-llm-v3');
     expect(ids).toContain('builtin.semantic-python');
     expect(body.plugins.every((p) => p.enabled)).toBe(true);
   });

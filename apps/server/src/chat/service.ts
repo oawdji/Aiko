@@ -14,7 +14,7 @@ import {
   type ChatRequestBody,
 } from '@aiko/shared';
 import { getChatModel } from '../llm/provider';
-import { resolveEffectiveLlmSettings } from '../settings/service';
+import { resolveEffectiveLlmSettings, readMaxContextMessages } from '../settings/service';
 import type { DbHandle } from '../db/client';
 import { composePersonaSystem } from '../persona/compose';
 import { getActivePersona } from '../persona/repository';
@@ -525,10 +525,12 @@ export async function runChatPipeline(
   const memoryClient =
     memory === undefined ? getDefaultMemoryRetriever(handle).client() : memory;
   const complete = extractComplete ?? createDefaultExtractComplete(handle);
+  // 近期窗口大小走用户设置（max_context_messages，缺失回退默认 30）——
+  // 设置面板/ API 可调，直接影响 Prompt 组装。
   const recent = loadRecentWindow(
     handle,
     persisted.conversationId,
-    30,
+    readMaxContextMessages(handle),
     existing?.supersededMessageId,
   );
 

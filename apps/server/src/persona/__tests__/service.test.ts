@@ -156,7 +156,7 @@ describe('approveProposal', () => {
     const row = getProposalRow(handle, DEFAULT_AGENT_ID, p.id)!;
     expect(row.status).toBe('approved');
     expect(row.reviewedAt).toBe(reviewedAt);
-    // 锚点不变（F21）：新版本复制活跃版本（v4）的 core 与 hash
+    // 锚点不变（F21）：新版本复制活跃版本（v5）的 core 与 hash
     const prev = handle.sqlite
       .prepare("SELECT persona_core_md, persona_core_hash FROM persona_versions WHERE version = 5")
       .get() as { persona_core_md: string; persona_core_hash: string };

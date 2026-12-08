@@ -15,7 +15,7 @@ import { extractPortraitState } from '../chat/utils/extract-portrait-state';
 import { useProactive } from '../proactive/hooks/use-proactive';
 import type { ProactiveMessageInfo } from '@aiko/shared';
 import { DevChecklist } from './DevChecklist';
-import { CharacterPortrait } from './CharacterPortrait';
+import { CharacterPortrait, STATE_BY_MOOD } from './CharacterPortrait';
 import { SakuraLayer } from './SakuraLayer';
 import { PromptSnapshotViewer } from '../status/components/PromptSnapshotViewer';
 import { SettingsDialog } from '../settings/components/SettingsDialog';
@@ -86,16 +86,7 @@ function ChatTranscript({
     isBusy: status === 'submitted' || status === 'streaming',
     onMessage: handleProactiveMessage,
     onPortraitState: (tag) => {
-      if (tag) {
-        onPortraitState(
-          tag === 'happy' ? 'happy'
-          : tag === 'calm' ? 'humming'
-          : tag === 'curious' ? 'curious'
-          : tag === 'low' ? 'sad'
-          : tag === 'tense' ? 'alerting'
-          : 'idle',
-        );
-      }
+      if (tag) onPortraitState(STATE_BY_MOOD[tag] ?? 'idle');
     },
   });
 

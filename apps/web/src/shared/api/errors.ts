@@ -31,7 +31,3 @@ export class ApiClientError extends Error {
     });
   }
 }
-
-export function isApiErrorCode(error: unknown, code: ApiError['code']): boolean {
-  return error instanceof ApiClientError && error.code === code;
-}

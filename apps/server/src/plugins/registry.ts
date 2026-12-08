@@ -3,7 +3,8 @@
  *
  * 本模块只提供进程内的类型化注册机制：内置实现以"内置插件"身份在模块加载时注册，
  * 第三方（或测试）可通过同一 register API 追加。
- * Phase 2 再引入 plugin.json 清单、启停持久化与事件总线；本层不涉及 IO。
+ * 本层不涉及 IO；清单解析（manifest.ts）、启停持久化（persistence.ts）与
+ * 事件总线（event-bus.ts）分别由独立模块承担，由 plugins/loader.ts 编排。
  */
 
 export type PluginDescriptor = {

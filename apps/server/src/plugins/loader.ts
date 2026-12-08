@@ -26,6 +26,7 @@ import type { DbHandle } from '../db/client';
 import { resolveEffectiveLlmSettings } from '../settings/service';
 import { getChatModel } from '../llm/provider';
 import { composePersonaSystem } from '../persona/compose';
+import { composeRelationshipStageLine } from './context-contributors';
 import {
   applyChapterEmotion,
   getEmotionDisplayLine,
@@ -72,6 +73,10 @@ export type PluginHostApi = {
   };
   /** 宿主扩展：数据库句柄 / 数据目录 / 路由挂载 */
   db: DbHandle;
+  /** 关系状态提示行（与聊天逐字同源，钩子插件共用以避免关系语气漂移）。 */
+  relationship: {
+    relationshipLine(agentId: string): string;
+  };
   /** 人格装配：内核 + 激活版本风格段，与聊天/主动消息完全同源。 */
   persona: {
     composeSystem(agentId: string): string;
@@ -125,7 +130,7 @@ async function completeWithConfiguredLlm(
     }),
     system: input.system,
     prompt: input.prompt,
-    maxOutputTokens: input.maxOutputTokens ?? 240,
+    maxOutputTokens: input.maxOutputTokens ?? 500, // 推理模型（deepseek-flash）会先花 token 在 reasoning_content 上，默认须给足
     abortSignal: AbortSignal.timeout(input.timeoutMs ?? 15_000),
   });
   return result.text;
@@ -190,6 +195,10 @@ async function loadOnePluginDir(
         memory: { getSharedMemoryClient },
         llm: { complete: (input) => completeWithConfiguredLlm(db, input) },
         db,
+        relationship: {
+          relationshipLine: (agentId) =>
+            composeRelationshipStageLine(db, agentId, new Date().toISOString()),
+        },
         persona: { composeSystem: (agentId) => composePersonaSystem(db, agentId) },
         emotion: {
           applyChapterEmotion: (input: ApplyChapterEmotionInput) => applyChapterEmotion(db, input),

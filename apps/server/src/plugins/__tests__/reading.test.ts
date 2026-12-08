@@ -1,10 +1,11 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_AGENT_ID, LOCAL_USER_ID } from '@aiko/shared';
 import { composePersonaSystem } from '../../persona/compose';
+import { composeRelationshipStageLine } from '../../plugins/context-contributors';
 import { applyChapterEmotion, getEmotionDisplayLine, parseChapterEmotion, type ApplyChapterEmotionInput } from '../../emotion/apply';
 import { eq } from 'drizzle-orm';
 import { conversations, stateEvents } from '../../db/schema';
@@ -112,6 +113,10 @@ beforeAll(async () => {
       complete: async (input: { system: string; prompt: string }) => fakeComplete(input),
     },
     persona: { composeSystem: (agentId: string) => composePersonaSystem(handle, agentId) },
+    relationship: {
+      relationshipLine: (agentId: string) =>
+        composeRelationshipStageLine(handle, agentId, '2026-11-20T00:00:00.000Z'),
+    },
     emotion: {
       applyChapterEmotion: (input: ApplyChapterEmotionInput) => applyChapterEmotion(handle, input),
       emotionLine: (agentId: string) => getEmotionDisplayLine(handle, agentId),
@@ -705,5 +710,25 @@ describe('aiko-bookshelf 共读', () => {
       body: JSON.stringify({ agentId: DEFAULT_AGENT_ID, startChunk: 999 }),
     });
     expect(jump.status).toBe(400);
+  });
+});
+
+describe('bookshelf fallback 提示词与 prompts.json 同步', () => {
+  it('四个 fallback 与 prompts.json 对应键一致（空白规范化比对；改 prompts.json 必须同步改 prompt-fallbacks.mjs）', async () => {
+    const promptsFile = path.resolve(import.meta.dirname, '../../prompts/prompts.json');
+    const prompts = JSON.parse(readFileSync(promptsFile, 'utf8')) as Record<string, { text?: string }>;
+    const fallbacks = await import(
+      new URL('../../../../../plugins/aiko-bookshelf/lib/prompt-fallbacks.mjs', import.meta.url).href
+    );
+    const pairs: Array<[string, string]> = [
+      ['bookshelf_annotation_system', fallbacks.annotationSystemPrompt],
+      ['bookshelf_recap_system', fallbacks.recapSystemPrompt],
+      ['bookshelf_note_comment_system', fallbacks.noteCommentSystemPrompt],
+      ['emotion_extract_system', fallbacks.emotionSystemPrompt],
+    ];
+    for (const [key, fallback] of pairs) {
+      const expected = prompts[key]?.text?.trim() ?? '';
+      expect(fallback.replace(/\s+/g, ' ').trim()).toBe(expected.replace(/\s+/g, ' ').trim());
+    }
   });
 });

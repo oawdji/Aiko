@@ -6,8 +6,8 @@
  * - ascii 系列每帧把角色光栅化成字符网格（明暗映射字符），脸部是像素画，
  *   眼睛/嘴会随状态 morph 变形；cols+braille 提高符号密度（作者示例同款）；
  *   入场特效（entryEffects）与 antics 小动作照常；
- * - 注意：--aora-eye / --aora-rim 的樱粉覆盖只对 vector 渲染器有效，
- *   ascii 是整体 ink 调色，眼睛与轮廓跟随 body 颜色；
+ * - 注意：--aora-eye / --aora-rim 的樱粉覆盖对 ascii 与 vector 渲染器均有效
+ *   （两套渲染器都读 var(--aora-eye) CSS 变量），眼睛/嘴随状态 morph；
  * - 表情状态优先级：服务端流驱动（thinking/searching/最终态）> 情绪标签。
  */
 
@@ -24,8 +24,8 @@ import { HALLOWEEN } from '@aora-bot/engine/themes/halloween';
 // 万圣节主题（含煤球 nightcat 等角色形状）安装一次，主题形状才能注册。
 installTheme(HALLOWEEN);
 
-/** 我们的情绪标签 → 作者引擎状态。 */
-const STATE_BY_MOOD: Record<string, CharacterState> = {
+/** 我们的情绪标签 → 作者引擎状态（与 ChatView 主动消息标签映射共用同源）。 */
+export const STATE_BY_MOOD: Record<string, CharacterState> = {
   neutral: 'idle',
   happy: 'happy',
   calm: 'humming',

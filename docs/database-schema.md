@@ -880,10 +880,10 @@ CREATE INDEX persona_versions_agent_version_idx
 
 ### MVP 初始化规则
 
-只创建 version 1：
+只创建 version 5（当前种子版本；升级逻辑见 seed.ts）：
 
 ```text
-version = 1
+version = 5
 is_active = 1
 activated_at = now
 ```
@@ -1009,7 +1009,7 @@ VALUES (
   0.0,
   'neutral',
   NULL,
-  1,
+  5,
   :now,
   :now
 );
@@ -1070,7 +1070,14 @@ VALUES
   ('default_agent_id', '"agent-default"', :now),
   ('recent_window_rounds', '15', :now),
   ('max_context_messages', '30', :now),
-  ('theme', '"system"', :now);
+  ('theme', '"system"', :now),
+  ('debug_mode', 'false', :now),
+  ('proactive_enabled', 'false', :now),
+  ('proactive_arousal_threshold', '0.5', :now),
+  ('proactive_max_per_24h', '3', :now),
+  ('proactive_quiet_start', '"22:00"', :now),
+  ('proactive_quiet_end', '"08:00"', :now),
+  ('proactive_min_interval_minutes', '60', :now);
 ```
 
 ---
@@ -1107,7 +1114,7 @@ VALUES
 ```text
 1. 检查 agents 是否已有 slug = default
 2. 没有则插入 agent-default
-3. 插入 persona_versions version 1
+3. 插入 persona_versions version 5（当前种子版本）
 4. 插入默认设置
 ```
 
@@ -1412,7 +1419,7 @@ persona_versions → personaVersions
 必须验证：
 
 - 首次初始化创建默认 Agent；
-- 只创建初始 persona 版本（当前 seed 写入版本号 4）；
+- 只创建初始 persona 版本（当前 seed 写入版本号 5）；
 - `persona_core_md` 与 [persona-core.md](./persona-core.md) 标记区内容一致；
 - 默认设置存在；
 - 重复执行初始化不会插入重复数据；
@@ -1521,6 +1528,6 @@ created_at
 | 无用户表 | 本地单用户且无登录 | 多用户部署时新增用户与授权表 |
 | `agents.active_persona_version` 无数据库外键 | 避免与 `persona_versions` 形成循环迁移依赖 | 应用层事务保证，未来可重构关联表 |
 | MVP 无软删除 | 删除流程涉及索引和派生数据 | Phase 2 隐私功能时统一设计 |
-| MVP 无记忆表 | 长期记忆规则未进入实现 | Phase 2 迁移新增 |
+| 记忆表已落地（memories 等） | 长期记忆 Phase 2 已实现 | 检索与生命周期见 chat/memories 模块 |
 | 状态事件不含 `user_id` | 可通过 `conversation_id` 推导，减少冗余 | 如果查询需要，可在后续迁移补列 |
 | 消息只保存纯文本 | MVP 不需要 parts 和多模态 | 后续新增 `parts_json` 或关联表 |

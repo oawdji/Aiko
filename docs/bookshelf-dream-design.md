@@ -1,9 +1,9 @@
 
 # 书架·共读·梦境 设计文档
 
-版本：v1（设计稿，未实现）
+版本：v1（设计稿，已实施）
 日期：2026-11-20
-状态：Phase A / B / C 设计完成，待实施
+状态：Phase A / B / C 已全部落地（书架插件 plugins/aiko-bookshelf + dream 模块）；迁移 0009/0010 为章节情绪与梦境表，书架表由插件自建
 关联文档：[memory-emotion-design.md](./archive/memory-emotion-design.md)、[semantic-retrieval-plan.md](./archive/semantic-retrieval-plan.md)、[persona-core.md](./persona-core.md)、[database-schema.md](./database-schema.md)
 
 > 调研参考：

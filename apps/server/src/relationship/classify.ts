@@ -83,7 +83,7 @@ export function createDefaultRelationshipComplete(handle: DbHandle): DiaryComple
       }),
       system,
       prompt,
-      maxOutputTokens: 150,
+      maxOutputTokens: 500, // 推理模型（deepseek-flash）会先花 token 在 reasoning_content 上，不给足会导致 content 空 → 关系事件静默丢失
     });
     return result.text;
   };

@@ -6,6 +6,7 @@ import { buildExtraction, computeTag } from '../chat/emotion-llm';
 import type { EmotionTag } from '@aiko/shared';
 import { computeDisplayState } from '../chat/emotion-decay';
 import { buildEmotionPromptLine } from '../chat/emotion-prompt';
+import { parseEmotionLine } from './parse';
 
 /**
  * 阅读 ↔ 情绪闭环的服务端实现（单一实现，聊天与书架插件共用同一套状态数学）：
@@ -32,14 +33,9 @@ function isEmotionTag(value: unknown): value is EmotionTag {
 
 /** 校验抽取结果；非法返回 null（不产生事件）。 */
 export function parseChapterEmotion(raw: string): { tag: EmotionTag; intensity: number; reason: string } | null {
-  const line = raw.trim().split('\n').pop() ?? '';
-  const match = /^\s*(happy|calm|curious|neutral|low|tense)\s*\|\s*([1-5])\s*\|\s*(.{0,20})/.exec(line);
-  if (!match) return null;
-  return {
-    tag: match[1] as EmotionTag,
-    intensity: Number(match[2]),
-    reason: match[3]?.trim() || '读完一章',
-  };
+  const parsed = parseEmotionLine(raw);
+  if (!parsed) return null;
+  return { ...parsed, reason: parsed.reason === '情绪抽取' ? '读完一章' : parsed.reason };
 }
 
 /**

@@ -302,7 +302,7 @@ export type ChatMessageDTO = {
 };
 ```
 
-MVP 返回给前端的消息只包含纯文本内容，不暴露 `clientMessageId` 和内部 metadata。
+MVP 返回给前端的消息只包含纯文本内容，不暴露 `clientMessageId`；主动消息额外携带 metadata（proactive/strategy/evidence）。
 
 ---
 
@@ -353,15 +353,26 @@ export type AppSettings = {
   recentWindowRounds: number;
   maxContextMessages: number;
   theme: AppTheme;
+  llm: { baseUrl: string; model: string; apiKeyConfigured: boolean };
+  searchApiKeyConfigured: boolean;
+  proactive: {
+    enabled: boolean;
+    arousalThreshold: number;
+    maxPer24h: number;
+    quietStart: string;
+    quietEnd: string;
+    minIntervalMinutes: number;
+  };
+  innerLife: { diary: boolean; dreams: boolean };
 };
 ```
 
 约束：
 
 ```text
+recentWindowRounds 与 maxContextMessages 互相推导（maxContextMessages 必须为偶数）
 10 <= recentWindowRounds <= 15
 20 <= maxContextMessages <= 30
-maxContextMessages = recentWindowRounds * 2
 ```
 
 ---
@@ -843,6 +854,16 @@ export type UpdateSettingsRequestBody = {
   llmBaseUrl?: string;
   llmModel?: string;
   llmApiKey?: string | null;
+  searchApiKey?: string | null;
+  proactive?: {
+    enabled?: boolean;
+    arousalThreshold?: number;
+    maxPer24h?: number;
+    quietStart?: string;
+    quietEnd?: string;
+    minIntervalMinutes?: number;
+  };
+  innerLife?: { diary?: boolean; dreams?: boolean };
 };
 ```
 
@@ -1526,7 +1547,7 @@ GET  /api/proactive/history?agentId=&limit=
 
 **GET /proactive/history**：`{ messages: Array<{ id, conversationId, strategy, evidenceText, createdAt, content }> }`（新→旧，含正文）。
 
-**配置**：经 `PATCH /api/settings` 的 `proactive` 字段（enabled/idleMinutes/maxPer24h/quietStart/quietEnd/minIntervalMinutes），默认值见 seed。
+**配置**：经 `PATCH /api/settings` 的 `proactive` 字段（enabled/arousalThreshold/maxPer24h/quietStart/quietEnd/minIntervalMinutes），默认值见 seed。
 
 ## 22.4 数据控制接口
 
@@ -1535,7 +1556,7 @@ GET    /api/export
 DELETE /api/data
 ```
 
-实现前必须先设计删除范围、索引失效和派生数据处理。
+已实现：`GET /api/export` 全量导出（已删除记忆仅保留审计不含内容）；`DELETE /api/data` 单事务清空用户数据并重置情绪状态（人格锚点与设置保留），失败返回 `DATA_CLEANUP_FAILED`。
 
 ---
 

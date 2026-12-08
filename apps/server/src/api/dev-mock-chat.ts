@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import type { AgentStateEventData, AgentStateEvent } from '@aiko/shared';
 import { DEFAULT_AGENT_ID } from '@aiko/shared';
 import { toPromptWindow } from '../chat/recent-window';
+import { EMOTION_EXTRACTION_VERSION } from '../chat/emotion-llm';
 
 type MockChatRequestBody = {
   messages?: UIMessage[];
@@ -29,7 +30,7 @@ function mockStateEvent(triggerText: string): AgentStateEvent {
     conversationId: 'conv_demo',
     triggerMessageId: null,
     source: 'user_message',
-    ruleVersion: 'emotion-rules-v1',
+    ruleVersion: EMOTION_EXTRACTION_VERSION,
     before: { valence: 0, arousal: 0, dominance: 0 },
     delta: { valence: -0.1, arousal: -0.04, dominance: 0 },
     after: { valence: -0.1, arousal: -0.04, dominance: 0 },

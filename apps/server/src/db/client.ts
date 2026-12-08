@@ -18,7 +18,7 @@ export type DbHandle = {
  * - 外键必须显式启用；
  * - WAL 提升本地读写体验；
  * - busy_timeout 减少短暂写锁立即失败。
- * M1.2 落地 schema 后，将把表定义传入 drizzle() 获得类型化查询。
+ * 表定义经 drizzle() 获得类型化查询（schema 见 ./schema）。
  */
 export function createDb(databasePath: string): DbHandle {
   mkdirSync(path.dirname(databasePath), { recursive: true });

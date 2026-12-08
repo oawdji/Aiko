@@ -1,7 +1,7 @@
 /**
  * LLM 生成层（bookshelf 插件从 index.mjs 拆出）：
  * - parseAnnotations / sanitizeNoteComment：纯解析（quote 逐字校验、剧透过滤）；
- * - 三个生成工厂（批注 / 划线评论 / 故事线 recap / 章节情绪）：依赖经参数注入
+ * - 四个生成工厂（批注 / 划线评论 / 故事线 recap / 章节情绪）：依赖经参数注入
  *   （api / sqlite / loadPrompt / truncate / nowIso 与各 getter），保持无状态纯函数化，
  *   便于测试与未来复用。
  */
@@ -186,7 +186,7 @@ export function createNoteCommentGenerator(deps) {
           `\n用户划线的原文：“${truncate(quote, 400)}”`,
           noteText ? `用户的想法：${truncate(noteText, 400)}` : '用户只划了线，没有写想法。',
         ].filter(Boolean).join('\n'),
-        maxOutputTokens: 220,
+        maxOutputTokens: 500, // 推理模型（deepseek-flash）会先花 token 在 reasoning_content 上，220 不够导致 content 为空
         timeoutMs: 20_000,
       });
       const comment = sanitizeNoteComment(raw, truncate);
@@ -278,7 +278,7 @@ export function createRecapGenerator(deps) {
 
 /** 章真正读完（recap ready）后：按本章内容抽取她的情绪，走 server 单一实现。 */
 export async function extractChapterEmotion(deps, sessionId, chapter) {
-  const { api, sqlite, loadPrompt, truncate, getBook, getChunksBetween } = deps;
+  const { api, sqlite, loadPrompt, truncate, getBook, getChunksBetween, emotionLine } = deps;
   try {
     if (typeof api.llm?.complete !== 'function' || typeof api.emotion?.applyChapterEmotion !== 'function') return;
     if (typeof api.emotion?.parseChapterEmotion !== 'function') return;
@@ -296,9 +296,12 @@ export async function extractChapterEmotion(deps, sessionId, chapter) {
       system: loadPrompt('emotion_extract_system', deps.emotionSystemPrompt),
       prompt: [
         `你刚和用户一起读完《${book.title}》的「${chapter.title ?? '未命名章节'}」。`,
+        emotionLine(session.agent_id)
+          ? `${emotionLine(session.agent_id)}（存量参考——本章的触动叠加在你已有情绪之上，最终判定以本章内容对你的触动为准）`
+          : '',
         `\n本章内容（节选）：\n${chapterText}`,
         '\n你读完这一章后的情绪是：',
-      ].join('\n'),
+      ].filter(Boolean).join('\n'),
       maxOutputTokens: 500, // 推理模型（deepseek-flash）会先花 token 在 reasoning_content 上，60 不够导致 content 为空
       timeoutMs: 20_000,
     });

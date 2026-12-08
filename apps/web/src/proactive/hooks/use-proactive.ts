@@ -18,7 +18,7 @@ const DISABLED_BACKOFF_MS = 55 * 60000;
 
 /**
  * 主动消息 hook（唤醒度驱动，页面存活期间）：
- * - 每 2 分钟调 evaluate，服务端按当前 arousal + 漂移量判断是否触发；
+ * - 每 10 秒 tick 一次 evaluate（服务端算 arousal 漂移），实际调用受 30s 退避限制；
  * - 唤醒度由服务端计算（valence 决定漂移速率，长时间无消息 → arousal 向上漂移）；
  * - 被抑制不补发；disabled 状态低频探测；页面刷新/关闭即停止。
  */

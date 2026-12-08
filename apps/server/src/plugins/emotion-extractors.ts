@@ -32,8 +32,8 @@ export type EmotionExtractorPlugin = PluginDescriptor & {
 export const emotionExtractorRegistry = createRegistry<EmotionExtractorPlugin>();
 
 emotionExtractorRegistry.register({
-  id: 'builtin.emotion-llm-v2',
-  description: '小 LLM 独立抽取（max_tokens≈50），6 分区离散标签，失败降级为无事件',
+  id: 'builtin.emotion-llm-v3',
+  description: '小 LLM 独立抽取（maxOutputTokens 500，适配推理模型），标签直接透传判定 + prompt 注入当前状态，失败降级为无事件',
   create(handle) {
     return (userMessage, recent, current) =>
       extractEmotionViaLlm(handle, userMessage, recent, current);

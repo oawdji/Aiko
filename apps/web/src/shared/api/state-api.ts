@@ -3,7 +3,6 @@ import {
   RelationshipStateResponseSchema,
   StateEventPageQuerySchema,
   StateEventPageResponseSchema,
-  type AgentStateEvent,
   type AgentStateResetResponse,
   type RelationshipState,
   type StateEventPageResponse,
@@ -29,8 +28,6 @@ export function fetchStateEvents(
     options,
   );
 }
-
-export type StateTimelineItem = AgentStateEvent;
 
 /** 手动重置情绪回气质基线（写入 manual 状态事件，可追溯）。 */
 export function resetAgentState(

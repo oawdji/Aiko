@@ -4,6 +4,7 @@ import { LOCAL_USER_ID, type ProactiveEvaluateResponse } from '@aiko/shared';
 import { agents, conversations, messages } from '../db/schema';
 import type { DbHandle } from '../db/client';
 import { composePersonaSystem } from '../persona/compose';
+import { getEmotionDisplayLine } from '../emotion/apply';
 import {
   createDefaultPersonaComplete,
   type PersonaCompleteFn,
@@ -105,8 +106,10 @@ export async function evaluateProactive(
     return { send: false, reason: 'no_strategy', message: null };
   }
 
-  // 人格装配：与正常聊天、书架批注共用同一来源
+  // 人格装配：与正常聊天、书架批注共用同一来源；情绪行同源注入——主动消息必须知道她此刻的心情
   const systemParts = [composePersonaSystem(handle, input.agentId)];
+  const emotionLine = getEmotionDisplayLine(handle, input.agentId);
+  if (emotionLine) systemParts.push(emotionLine);
   systemParts.push(proactiveInstructions());
 
   const prompt =
