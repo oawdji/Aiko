@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import type { BookDTO, ReadingNoteDTO, ReadingViewDTO } from '@aiko/shared';
+import type { BookDTO, BootstrapResponse, EmotionTag, ReadingNoteDTO, ReadingViewDTO } from '@aiko/shared';
+import { CharacterPortrait } from '../../app/CharacterPortrait';
+import { fetchBootstrap } from '../../shared/api/chat-recovery';
 import {
   addReadingNote,
   deleteBook,
@@ -22,6 +24,16 @@ const STATUS_LABELS: Record<BookDTO['status'], string> = {
   processing: '正在解析',
   ready: '可以共读',
   failed: '解析失败',
+};
+
+/** 情绪标签 → 中文短标签（侧栏立绘卡片状态行用）。 */
+const TAG_LABELS: Record<EmotionTag, string> = {
+  calm: '放松',
+  curious: '好奇',
+  happy: '开心',
+  low: '低落',
+  tense: '紧张',
+  neutral: '平静',
 };
 
 const POPOVER_WIDTH = 320;
@@ -51,6 +63,10 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
   const [resetArmed, setResetArmed] = useState(false);
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
   const [activePopover, setActivePopover] = useState<ActivePopover | null>(null);
+  /** 立绘情绪（bootstrap agent 快照的 currentTag）。 */
+  const [mood, setMood] = useState('neutral');
+  /** 状态行：最新状态事件的标签 + 一句话原因。 */
+  const [portraitStatus, setPortraitStatus] = useState<{ tag: EmotionTag; reason: string } | null>(null);
   const [picker, setPicker] = useState<{
     bookId: string;
     chapters: Array<{ title: string; startChunk: number }>;
@@ -123,6 +139,29 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
       clearInterval(timer);
     };
   }, [pollingSessionId, pollingChapterKey, pendingAnnotations, pendingComments, pendingRecap, agentId]);
+
+  const chapterKey = view?.chapter.key;
+  const annotationsStatus = view?.annotationsStatus;
+  const sessionStatus = view?.session.status;
+
+  // 立绘情绪：打开共读 / 翻章 / 批注完成时刷新 bootstrap（currentTag + 最新状态事件）
+  useEffect(() => {
+    if (!open || !chapterKey) return;
+    let stopped = false;
+    void fetchBootstrap(agentId)
+      .then((response: BootstrapResponse) => {
+        if (stopped) return;
+        setMood(response.agent.currentTag);
+        const event = response.latestStateEvent;
+        setPortraitStatus(event ? { tag: event.discreteTag, reason: event.reason } : null);
+      })
+      .catch(() => {
+        // 立绘情绪刷新失败不影响阅读
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [open, agentId, chapterKey, annotationsStatus, sessionStatus]);
 
   const runViewAction = useCallback(async (action: () => Promise<ReadingViewDTO>) => {
     setTurning(true);
@@ -300,6 +339,16 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
   if (!open) return null;
 
   const atEnd = !!view && view.progress.chapterTotal > 0 && view.progress.chapterCurrent >= view.progress.chapterTotal;
+  // 立绘事件态：批注/评论/故事线生成中 → thinking；读完 → celebrate；深夜 → drowsy；其余交给情绪标签
+  const hour = new Date().getHours();
+  const portraitState =
+    pendingAnnotations || pendingComments || pendingRecap
+      ? 'thinking'
+      : sessionStatus === 'finished'
+        ? 'celebrate'
+        : hour >= 22 || hour < 8
+          ? 'drowsy'
+          : null;
   const activeAnnotation =
     activePopover?.kind === 'annotation'
       ? view?.annotations.find((annotation) => annotation.id === activePopover.id)
@@ -527,6 +576,20 @@ export function BookshelfPanel({ open, agentId, onClose }: Props) {
               </div>
 
               <aside className="space-y-4 overflow-y-auto bg-neutral-950/40 p-4">
+                <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
+                  <div className="flex flex-col items-center">
+                    <CharacterPortrait mood={mood} state={portraitState} />
+                    {portraitStatus && (
+                      <div className="mt-2 flex flex-col items-center gap-1 text-center">
+                        <span className="rounded-full bg-neutral-800 px-2.5 py-0.5 text-[11px] text-neutral-200">
+                          {TAG_LABELS[portraitStatus.tag]}
+                        </span>
+                        <p className="max-w-[15rem] text-xs leading-5 text-neutral-400">{portraitStatus.reason}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {view.session.status === 'finished' && (
                   <div className="rounded-lg border border-emerald-800 bg-emerald-950/40 p-3 text-xs text-emerald-300">
                     <p className="font-medium">你们读完了这一段旅程。</p>
